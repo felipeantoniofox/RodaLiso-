@@ -1,0 +1,5 @@
+-r requirements.txt
+pytest
+pyinstaller
+bandit
+pip-audit

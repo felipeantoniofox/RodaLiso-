@@ -4,19 +4,19 @@
 
 ### Performance Hub · Otimização de jogos e do Windows com monitoramento e IA
 
-**Uma central desktop para analisar seu hardware, acompanhar o FPS real, aplicar configurações gráficas, gerenciar recursos e explorar otimizações: com o usuário no controle.**
+**Uma central desktop para acompanhar o FPS real, aplicar configurações gráficas, gerenciar recursos e explorar otimizações: com o usuário no controle.**
 
-[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/Python-3.13%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://www.microsoft.com/windows)
 [![LangGraph](https://img.shields.io/badge/IA-LangGraph-222222?style=for-the-badge)](https://github.com/langchain-ai/langgraph)
-[![Groq](https://img.shields.io/badge/Inference-Groq-F55036?style=for-the-badge)](https://groq.com/)
+[![IA opcional](https://img.shields.io/badge/IA-local%20ou%20nuvem-F55036?style=for-the-badge)](https://github.com/ggml-org/llama.cpp)
 [![PresentMon](https://img.shields.io/badge/FPS-PresentMon-16A085?style=for-the-badge)](https://github.com/GameTechDev/PresentMon)
 
 [![GitHub last commit](https://img.shields.io/github/last-commit/felipeantoniofox/RodaLiso-?style=flat-square)](https://github.com/felipeantoniofox/RodaLiso-/commits/main)
 [![GitHub repo size](https://img.shields.io/github/repo-size/felipeantoniofox/RodaLiso-?style=flat-square)](https://github.com/felipeantoniofox/RodaLiso-)
 [![GitHub Actions](https://img.shields.io/github/actions/workflow/status/felipeantoniofox/RodaLiso-/devsecops.yml?branch=main&style=flat-square&label=DevSecOps)](https://github.com/felipeantoniofox/RodaLiso-/actions)
 
-[**Funcionalidades**](#funcionalidades) · [**Instalação**](#instalação-e-execução) · [**Como usar**](#como-usar) · [**Arquitetura**](#arquitetura-e-fluxo-da-ia) · [**Jogos**](#jogos-e-compatibilidade) · [**Segurança**](#segurança-e-reversão)
+[**Funcionalidades**](#funcionalidades) · [**Instalação**](#instalação-e-execução) · [**Como usar**](#como-usar) · [**Arquitetura**](#arquitetura-e-fluxo-da-ia) · [**Gerador de Quadros**](#gerador-de-quadros) · [**Jogos**](#jogos-e-compatibilidade) · [**Segurança**](#segurança-e-reversão)
 
 > **Projeto em desenvolvimento:** as funcionalidades dependem do jogo, da configuração local, das permissões do Windows e dos serviços externos. Nem todos os jogos listados oferecem presets automáticos.
 
@@ -28,11 +28,13 @@
 
 O **Roda Liso** é uma aplicação gráfica para Windows, desenvolvida principalmente em **Python + Tkinter/ttk**, que concentra diferentes ferramentas voltadas à experiência de jogos no PC:
 
-- Diagnóstico de compatibilidade entre **CPU, GPU, RAM e requisitos cadastrados** de jogos.
+- **Performance AMD**: limite de consumo e clock da iGPU em notebooks Ryzen compatíveis, com vigilância de temperatura.
+- **Apps em 2º plano**: encerra apps que continuam na memória depois que a janela é fechada (opcional, desligado por padrão).
 - Monitoramento de **FPS real** por meio do **PresentMon (ETW)**.
 - Coleta de telemetria de **CPU, RAM, GPU e VRAM**, conforme a disponibilidade dos contadores.
 - **Agente de IA** que analisa déficit de desempenho, explica recomendações e solicita aprovação.
-- Aplicação e reversão de **presets gráficos** armazenados no projeto.
+- **Presets gráficos em 6 níveis**, criados a partir do arquivo do jogo instalado no PC do usuário, com backup e reversão.
+- **Gerador de quadros** próprio (motor em C++), que funciona por cima do jogo sem alterá-lo.
 - Filtro de **nitidez CAS** via **ReShade**, com intensidades selecionáveis.
 - Sugestões de liberação de recursos quando CPU ou RAM estão sob alta utilização.
 - Painel de **otimizações do Windows**, com inspeção de estado, backups e reversão quando possível.
@@ -40,7 +42,7 @@ O **Roda Liso** é uma aplicação gráfica para Windows, desenvolvida principal
 
 ### Objetivo
 
-Facilitar o acesso a ajustes de desempenho e apresentar informações compreensíveis para o jogador, combinando **monitoramento real**, **regras de otimização**, **IA generativa para explicações** e **ações confirmadas pelo usuário**.
+Facilitar o acesso a ajustes de desempenho e apresentar informações compreensíveis para o jogador, combinando **monitoramento real**, **regras de otimização**, **IA opcional (local ou na nuvem) para explicações** e **ações confirmadas pelo usuário**.
 
 > **Importante:** o Roda Liso não aumenta a capacidade física do hardware, não garante ganho de FPS e não substitui benchmarks comparativos. Resultados dependem do jogo, de drivers, temperatura, gargalos e configurações.
 
@@ -48,18 +50,19 @@ Facilitar o acesso a ajustes de desempenho e apresentar informações compreens�
 
 ## Funcionalidades
 
-### 1. Diagnóstico de hardware
+### 1. Apps em 2º plano
 
-A aba **Diagnóstico** permite selecionar ou detectar componentes do computador e compará-los com requisitos previamente cadastrados.
+Alguns apps, como Chrome e Opera GX, continuam na memória depois que a janela é fechada. Se o usuário **ligar a opção**, o Roda Liso encerra os apps marcados que ficarem 20 segundos sem nenhuma janela.
 
-| Recurso | Descrição |
+| Proteção | Como funciona |
 |---|---|
-| Detecção de hardware | Consulta o Windows por **PowerShell / CIM / WMI** para identificar CPU, GPU e memória. |
-| Avaliação de compatibilidade | Compara pontuações **internas e heurísticas** de CPU/GPU com limites cadastrados para cada jogo. |
-| Identificação de gargalo | Sinaliza insuficiência de RAM ou pontuação inferior à referência de CPU/GPU. |
-| Capas de jogos | Exibe imagens locais dos títulos cadastrados, quando disponíveis. |
+| Desligado por padrão | Só age depois que o usuário liga, confirma e marca os apps. |
+| Lista permitida | Nada fora da lista de `segundo_plano.py` é tocado. Windows, drivers, antivírus, Steam e jogos ficam de fora. |
+| Janela minimizada | Conta como aberta. |
+| Downloads e automação | App transferindo dados ou controlado por outro programa não é fechado. |
+| Fechamento limpo | Primeiro pede para o app fechar; só encerra o que não responder. |
 
-**Como interpretar:** o resultado **“RODA LISO!”** significa que o PC atendeu aos critérios simplificados definidos no código. **Não é uma medição de FPS nem garantia de compatibilidade oficial.** A pontuação não é proveniente de um benchmark automático.
+Funciona enquanto o Roda Liso estiver aberto.
 
 ### 2. Central de tutoriais
 
@@ -76,72 +79,102 @@ Os botões abrem links e materiais externos: **não executam automaticamente ess
 
 ### 3. Correção de problemas
 
-Oferece arquivos de configuração para cenários específicos, incluindo:
+Cria pequenos arquivos de configuração:
 
-| Preset / correção cadastrada | Finalidade proposta |
+| Correção | O que faz |
 |---|---|
-| Assassin's Creed IV: Black Flag | Arquivo voltado a problemas de travamento. |
-| Counter-Strike 2 | Configuração `autoexec.cfg` voltada a desempenho. |
-| Cyberpunk 2077 | Arquivo com parâmetros de carregamento assíncrono. |
-| DXVK (genérico) | Arquivo `dxvk.conf` com parâmetros predefinidos. |
+| GTA V: janela sem bordas | `commandline.txt` com `-borderless`, modo que o Gerador de Quadros precisa. |
+| GTA V: não perder os gráficos | `commandline.txt` com `-ignoreDifferentVideoCard`. |
+| Counter-Strike 2 | `autoexec.cfg` sem limite de FPS. |
+| DXVK (genérico) | `dxvk.conf` com fila de quadros menor. |
 
-O usuário escolhe onde salvar o arquivo. Quando o destino já existe, o código tenta criar um **backup `.bak`** antes da substituição.
-
-> Esses ajustes são **experimentais e específicos de versão**: certos parâmetros podem ser ignorados, removidos ou incompatíveis com versões atuais dos jogos ou ferramentas. Confira cada caso antes de aplicar.
+O usuário escolhe a pasta. Se o arquivo já existir, ele é copiado para `.bak` (ou `.bak2`, `.bak3`...) antes; uma cópia anterior nunca é sobrescrita.
 
 ### 4. Performance AMD
 
-Inclui controles para preparar parâmetros relacionados a:
+Ajusta o limite de consumo do processador e o clock da placa de vídeo integrada, no estilo do Universal x86 Tuning Utility. Usa o [PawnIO](https://pawnio.eu/), um driver assinado que **o usuário instala**; o Roda Liso não instala driver.
 
-- Limite de temperatura;
-- Limites de energia/TDP;
-- Offset de clock da GPU integrada;
-- Outros argumentos específicos de tuning.
+- **Compatível:** Ryzen 6000 e 7035 para notebook (Rembrandt). Testado em um Ryzen 5 7535HS.
+- **Consumo:** pede até 50% acima do padrão, sem passar do máximo da AMD, e mostra o valor que o processador aceitou de verdade.
+- **Clock da placa integrada:** até 20% acima do máximo de fábrica, que o programa lê do driver (Radeon 660M: 1899 → 2278 MHz).
+- **Modo de energia:** enquanto o ajuste de consumo está ligado, o Windows fica em "Melhor desempenho"; depois volta ao modo anterior.
+- **Temperatura:** com o ajuste ligado, o processador se segura em 88 °C. Duas leituras seguidas de 90 °C, ou uma de 95 °C, retiram tudo.
+- **Também retira** se o notebook sair da tomada, se a leitura falhar, se o notebook reduzir o limite sozinho ou se o programa fechar. Um segundo processo cuida do caso de queda.
+- **Nada fica gravado:** reiniciar o PC volta ao padrão.
 
-**Estado atual:** a função principal **monta e exibe os argumentos**. A execução automática de alterações no hardware por uma ferramenta externa **não está demonstrada nesse trecho da implementação**. Ajustes reais de energia e clock exigem validação por hardware e cuidados térmicos.
+**Limites conhecidos:**
+
+- Cada fabricante grava um teto na BIOS, e o processador usa sempre o menor valor. No IdeaPad Slim 3 15ARP10 o teto é 27 W contínuos e 33 W de pico. Partindo dos 22 W de um modo mais calmo da Lenovo (limites simulados no teste), o processador fez cerca de 9% mais trabalho em carga total. No modo Desempenho (Fn+Q), que já usa 27 W, o ganho é pequeno.
+- O programa não altera a BIOS: um erro ali pode inutilizar o notebook.
+- Não há comando conhecido para devolver o clock da iGPU ao modo automático. Ao desligar, ele volta ao máximo de fábrica; o automático só retorna ao reiniciar.
 
 ### 5. Empurrãozinho: presets gráficos
 
-Permite aplicar arquivos de configuração gráfica por nível e restaurar backups.
+**Nenhum arquivo de jogo acompanha o programa.** O preset é criado na hora, a partir do arquivo que o próprio jogo gravou no PC do usuário:
 
-**The Witcher 3 (2015)** possui seis níveis configurados:
+| Etapa | O que acontece |
+|:---:|---|
+| 1 | Localiza o arquivo de configuração do jogo instalado (ou pede para o usuário apontar). |
+| 2 | Mostra a prévia: cada opção com o valor de antes e o de depois. |
+| 3 | Copia o arquivo original para `%LOCALAPPDATA%\RodaLiso\backups`. |
+| 4 | Troca só as opções gráficas do nível escolhido. Resolução, idioma, teclas e placa de vídeo ficam como estavam. |
+| 5 | Grava de uma vez só e confere o resultado. Se algo falhar, desfaz. |
+| 6 | **Reverter** devolve o original byte a byte, mesmo depois de fechar o programa. |
 
 | Nível | Perfil |
 |:---:|---|
-| 1 | Mais baixo: prioriza FPS |
+| 1 | Mais baixo: **abaixo do mínimo do menu do jogo**, para PCs fracos |
 | 2 | Baixo |
 | 3 | Normal |
 | 4 | Alto |
 | 5 | Muito alto |
 | 6 | Ultra |
 
-**Fluxo manual de aplicação de presets**
+Jogos: The Witcher 3 (DX11 e DX12), GTA V Legacy, Cyberpunk 2077, Resident Evil 3 Remake e Assassin's Creed IV Black Flag. Para incluir outro, basta acrescentar uma tabela em `presets_jogos.py`.
 
-| Etapa | Ação | Resultado esperado |
-|:---:|---|---|
-| 1 | Selecionar o jogo | Identifica os presets cadastrados para o título. |
-| 2 | Escolher o nível gráfico | Define o arquivo de configuração que será utilizado. |
-| 3 | Localizar o arquivo original | Procura os caminhos conhecidos ou solicita a seleção manual. |
-| 4 | Criar uma cópia de segurança | Preserva o arquivo original, quando ainda não existe backup. |
-| 5 | Aplicar o preset | Substitui o arquivo de configuração pelo nível selecionado. |
-| 6 | Reverter, quando necessário | Restaura o arquivo original a partir do backup. |
+### Gerador de Quadros
 
-**Limitação:** embora Cyberpunk 2077 apareça no dicionário de presets, sua lista `niveis` está vazia na versão analisada. Portanto, **não há níveis de preset gráficos prontos para esse jogo nesse módulo**.
+Cria quadros intermediários para o movimento parecer mais fluido: um jogo travado em 30 FPS é mostrado a 60.
+
+```text
+jogo em janela ou janela sem bordas
+   └─ captura (Windows.Graphics.Capture) ─ textura na GPU
+        └─ estimativa de movimento + interpolação (compute shaders, Direct3D 11)
+             └─ apresentação no ritmo do monitor, em uma janela transparente por cima do jogo
+```
+
+- **Não injeta nada no jogo** nem lê a memória dele: usa a captura oficial do Windows.
+- Multiplicador de 2x, 3x, 4x ou automático; modos Simples, Desempenho e Qualidade; nitidez própria.
+- Some quando o jogo perde o foco, desliga quando ele fecha e volta sozinho se a placa de vídeo reiniciar. **Ctrl+Alt+F9** desliga a qualquer momento.
+- **Atalho:** **Alt+B** liga e desliga na janela que estiver na frente. Dá para trocar por outra combinação. O atalho usa o registro oficial do Windows: o programa não lê as outras teclas.
+- **Tela cheia sem bordas:** amplia a janela do jogo para o monitor inteiro, mantendo a proporção. O mouse fica preso ao jogo enquanto a imagem está ampliada e é solto ao desligar.
+- **Contador de FPS** no canto superior esquerdo: `Jogo 30 → Tela 60 FPS`.
+- **Trava de FPS** (20, 30, 40, 45, 60, 90, outro valor ou automática pela taxa do monitor), feita pelo [RivaTuner](https://www.guru3d.com/download/rtss-rivatuner-statistics-server-download/) que o usuário instalar. Só o perfil daquele jogo muda, e é devolvido ao desligar. Diferente do gerador, o RivaTuner carrega um componente dentro do jogo; por isso o programa não trava jogos competitivos.
+- Precisa de Windows 10 versão 2004 ou mais novo e do jogo em **janela** (tela cheia exclusiva não funciona).
+- **Como administrador funciona melhor:** o programa consegue prioridade na placa de vídeo. Em teste com a placa ocupada, chegaram à tela 60 FPS com a prioridade e 53 sem ela.
+
+**Limites:** o comando demora um pouco mais a responder (cerca de 46 ms estimados com o jogo a 30 FPS), objetos rápidos podem mostrar falhas e o jogo precisa segurar o FPS base com folga de GPU. Não é indicado para jogos competitivos.
 
 ### 6. Agente de IA com LangGraph
 
-O projeto utiliza **LangGraph** para orquestrar estados e decisões, **LangChain/ChatGroq** para consultar um modelo de linguagem e **Groq** como serviço de inferência.
+O projeto utiliza **LangGraph** para orquestrar estados e decisões. Uma IA pode reescrever a explicação em linguagem simples, mas é **opcional**: sem ela, o agente usa o texto das regras e funciona igual. O usuário escolhe na aba:
+
+| Opção | Memória RAM | Internet | Observação |
+|---|---|---|---|
+| **Sem IA** (padrão) | Nada a mais | Não | Texto das regras |
+| **IA na nuvem (Groq)** | Quase nada | Sim | Precisa da chave gratuita do próprio usuário |
+| **IA local (Qwen3 0.6B)** | Cerca de 0,8 GB por uns 3 s | Não | Só se a pasta `ia/` acompanhar o programa |
 
 O agente pode:
 
-1. Observar o jogo detectado entre os executáveis monitorados.
+1. Observar o jogo escolhido na interface.
 2. Aguardar o período inicial de estabilização.
 3. Medir FPS e utilização dos principais recursos.
 4. Comparar o FPS atual com a **meta definida pelo usuário**.
 5. Detectar queda persistente abaixo da meta.
 6. Calcular o déficit percentual e inspecionar a qualidade gráfica atual, quando suportada.
-7. Solicitar à IA uma **explicação textual da otimização recomendada**.
-8. Selecionar um nível de preset usando **regras programadas em Python**.
+7. Selecionar um nível de preset, sempre mais leve que o atual, usando **regras programadas em Python**.
+8. Pedir à IA escolhida, se houver, uma **explicação textual** dessa decisão.
 9. Abrir uma janela nativa do Windows para **aprovação**.
 10. Quando aprovado e viável: aplicar o preset, configurar nitidez opcional e tentar reiniciar o jogo via atalho configurado.
 
@@ -152,15 +185,17 @@ O agente pode:
 | Aquecimento inicial | **120 s** após a detecção de um jogo |
 | Janela de captura de FPS | **2 s** por leitura do PresentMon |
 | Queda persistente | **10 s** abaixo da meta antes de invocar o agente |
-| Cooldown após acionamento | **120 s** |
+| Espera depois de aplicar | **120 s** |
+| Espera depois de um “Não” | **15 min** |
 | Meta inicial da rotina | **30 FPS** quando não fornecida outra meta |
-| Modelo padrão | `openai/gpt-oss-20b` via `ChatGroq` |
+| IA local (opcional) | [llama.cpp](https://github.com/ggml-org/llama.cpp) com Qwen3 0.6B, carregado só durante a explicação |
+| IA na nuvem (opcional) | Groq, modelo `openai/gpt-oss-20b`, com espera máxima de 12 s |
 
 O botão **Pausar** suspende novas leituras e sugestões no loop de monitoramento; o botão **Ativar** pode retomar o processo.
 
-> **Como a IA é usada de verdade:** o modelo produz a **justificativa textual**. O nível de preset é definido por condicionais do próprio `agent.py`, considerando o déficit e a qualidade atual. Isso significa que o sistema é **híbrido (IA + regras determinísticas)**, e não um modelo treinado para prever o melhor preset.
+> **Como a IA é usada de verdade:** o modelo só reescreve a **justificativa textual**, e o texto é descartado se trouxer número novo, promessa ou outro idioma. O nível de preset é definido por condicionais do próprio `agent.py`, considerando o déficit e a qualidade atual. Isso significa que o sistema é **híbrido (IA + regras determinísticas)**, e não um modelo treinado para prever o melhor preset.
 
-> **Atenção ao desligamento:** na rota automática de aplicação, o código pode **encerrar o processo do jogo** antes de substituir a configuração. Salve o progresso antes de permitir uma otimização. O reinício depende do atalho do jogo e não é garantido.
+> **Atenção ao desligamento:** depois do “Sim”, o jogo recebe um pedido para fechar e, se não responder em 10 s, é encerrado. Salve o progresso antes.
 
 ### 7. FPS real com PresentMon
 
@@ -181,7 +216,7 @@ O módulo `otimizador_recursos.py` observa níveis elevados de uso e pode recome
 
 - Gatilho padrão: **95% de CPU ou RAM**, em **3 leituras seguidas**.
 - Intervalo entre sugestões: **5 minutos**.
-- Lista permitida de candidatos (por exemplo, navegadores, Discord, Spotify e launchers).
+- Lista permitida de candidatos (por exemplo, navegadores, Discord e Spotify). A Steam nunca é fechada.
 - Filtragem de processos protegidos, do sistema e de outros usuários.
 - Confirmação antes de tentar fechar aplicações.
 - Tentativa de encerramento normal e, se necessário, **forçado**.
@@ -203,12 +238,13 @@ O módulo pode localizar pastas de jogos, reconhecer instalações do ReShade, i
 
 **Limites de compatibilidade:**
 
-- O instalador automático cobre os jogos e APIs contemplados no módulo, principalmente caminhos **DXGI**.
+- Na versão publicada, o programa **abre o site oficial do ReShade** em vez de baixar os arquivos. O download automático existe só rodando pelo código-fonte.
+- A nitidez do **Gerador de Quadros** não precisa do ReShade.
 - Jogos configurados para **Vulkan** podem exigir instalação manual do ReShade.
 - O **CS 2 é bloqueado** pelo código de nitidez por precaução com mecanismos anticheat.
 - Para **GTA V**, o código alerta para uso apenas no **modo história**.
 
-> **CAS ≠ FSR completo.** Este recurso aplica **nitidez por pós-processamento**, da família de algoritmos de nitidez associados ao FidelityFX. **Não implementa a etapa de upscaling espacial EASU do FSR 1.0**, nem oferece geração de quadros.
+> **CAS ≠ FSR completo.** Este recurso aplica **nitidez por pós-processamento**, da família de algoritmos de nitidez associados ao FidelityFX. **Não implementa a etapa de upscaling espacial EASU do FSR 1.0.**
 
 ### 10. Otimizador de sistema operacional
 
@@ -222,11 +258,13 @@ O painel `otimizador_so.py` reúne **11 grupos de ajustes** para Windows, com ve
 | Essenciais | Sugestões da Store | Reduz sugestões na pesquisa do Windows. |
 | Essenciais | Serviços | Altera o modo de inicialização de serviços selecionados. |
 | Essenciais | Telemetria | Altera políticas e serviços de diagnóstico. |
-| Essenciais | Widgets | Remove componentes de Widgets. |
+| Essenciais | Widgets | Desliga os Widgets. Se o Windows proteger a opção, abre a tela certa para o usuário confirmar. |
 | Preferências | Bing no Menu Iniciar | Desativa resultados web na pesquisa local. |
 | Avançado | Microsoft Edge | Aplica políticas para reduzir recursos opcionais. |
-| Avançado | OneDrive | Remove o aplicativo e interrompe sua sincronização. |
-| Avançado | Windows AI | Desativa/remove componentes selecionados de IA e aplicativos. |
+| Avançado | OneDrive | Impede de abrir e sincronizar, por política oficial. O programa e os arquivos ficam no PC. |
+| Avançado | IA do Windows | Desliga o serviço de IA, o Clique para Fazer, a IA do Bloco de Notas e o Copilot integrado. |
+
+Nenhum item desinstala nada. Versões antigas removiam Widgets, OneDrive e apps de IA; **Reverter** ainda sabe reinstalá-los pela internet.
 
 **Recursos adicionais:**
 
@@ -234,10 +272,10 @@ O painel `otimizador_so.py` reúne **11 grupos de ajustes** para Windows, com ve
 - Estimativas de memória liberada, **não medições verificadas**.
 - Registro de estado anterior em `rodaliso_so_backup.json`.
 - Leitura do estado após aplicar os ajustes.
-- Ações de reversão, inclusive tentativa de reinstalar alguns componentes.
+- Reversão para o estado exato de antes.
 - Opção de criar **ponto de restauração** do sistema.
 
-> **Risco real:** remover OneDrive, Widgets ou componentes de IA pode afetar recursos do Windows e exigir reinstalação, atualização ou reparo. A reversão desses itens **pode ser parcial**. Se o OneDrive sincroniza Documentos, Área de Trabalho ou Imagens, confirme que todos os dados necessários estão disponíveis localmente antes de alterar o aplicativo.
+> **Atenção ao OneDrive:** enquanto ele estiver desativado, nada é enviado para a nuvem e os arquivos "somente online" não abrem. Se Documentos, Área de Trabalho ou Imagens ficam no OneDrive, baixe tudo antes.
 
 ### 11. Interface e personalização
 
@@ -251,22 +289,17 @@ O painel `otimizador_so.py` reúne **11 grupos de ajustes** para Windows, com ve
 
 ## Jogos e compatibilidade
 
-As funcionalidades disponíveis **não são iguais para todos os jogos**. A tabela abaixo reflete os cadastros encontrados nos módulos principais da versão analisada.
+| Jogo | Presets e agente | Nitidez por ReShade |
+|---|:---:|:---:|
+| The Witcher 3 (2015) | Sim | Sim |
+| Cyberpunk 2077 | Sim | Sim |
+| GTA V | Sim (Legacy) | Só no modo história |
+| Resident Evil 3 Remake | Sim | - |
+| Assassin's Creed IV Black Flag | Sim | - |
+| Counter-Strike 2 | - | Bloqueado |
+| Red Dead Redemption 2 | - | Instalação manual |
 
-| Jogo | Diagnóstico | Detecção para monitorar FPS | Preset gráfico pronto | Nitidez: cadastro |
-|---|:---:|:---:|:---:|:---:|
-| The Witcher 3 (2015) | Não configurado | Sim | Sim: 6 níveis | Sim |
-| Cyberpunk 2077 | Sim | Sim | Parcial: sem níveis | Sim |
-| Counter-Strike 2 | Sim | Sim | Não configurado | Bloqueado |
-| GTA V | Sim | Sim | Não configurado | Restrito ao modo história |
-| Red Dead Redemption 2 | Sim | Sim | Não configurado | Instalação manual para Vulkan |
-| Call of Duty: MW2 (2009) | Sim | Não configurado | Não configurado | Não configurado |
-| Call of Duty: Black Ops II | Sim | Não configurado | Não configurado | Não configurado |
-| Call of Duty: MW3 (2011) | Sim | Não configurado | Não configurado | Não configurado |
-
-**Legenda:** Sim = recurso cadastrado; Parcial = implementação incompleta; Bloqueado = recurso desabilitado por segurança; Não configurado = recurso ainda não disponível nesse módulo.
-
-> O monitor de FPS reconhece processos cadastrados em `monitor.py`. **A escolha de um jogo na interface não filtra necessariamente qual processo o monitor detectará na versão atual.**
+O **Gerador de Quadros** não depende desta lista: funciona com qualquer jogo em janela sem bordas.
 
 ---
 
@@ -277,16 +310,19 @@ As funcionalidades disponíveis **não são iguais para todos os jogos**. A tabe
 | Linguagem | **Python** | Lógica de aplicação e integração com Windows |
 | Interface | **Tkinter, ttk** | Janelas, abas, menus e controles |
 | Orquestração | **LangGraph** | Grafo de estados do agente |
-| LLM | **LangChain, langchain-groq, Groq** | Recomendações em linguagem natural |
+| IA local | **llama.cpp, Qwen3 0.6B** | Explicações em linguagem simples, sem internet |
+| IA na nuvem | **API da Groq** | A mesma função sem ocupar a memória do PC |
+| Energia AMD | **PawnIO, módulo RyzenSMU** | Leitura e ajuste do processador |
 | Monitoramento | **PresentMon, ETW** | Captura de tempos entre quadros e FPS |
 | Processos/recursos | **psutil** | CPU, RAM, processos e gerenciamento |
 | Hardware/SO | **PowerShell, CIM/WMI, winreg, ctypes** | Consulta e ajustes no Windows |
+| Gerador de quadros | **C++20, Direct3D 11, Windows.Graphics.Capture, DirectComposition** | Captura, interpolação e apresentação |
 | Gráficos | **ReShade, shader CAS** | Nitidez de pós-processamento |
 | Persistência | **JSON, arquivos `.ini`, `.cfg` e configurações de jogos** | Preferências, presets e backups |
 | Automação | **GitHub Actions** | Pipeline de análise e empacotamento |
-| Distribuição experimental | **PyInstaller** | Tentativa de geração de `.exe` |
+| Distribuição | **PyInstaller** | Geração da pasta com o `.exe` |
 
-**Observação:** não há implementação de PostgreSQL, RAG ou treinamento de modelo próprio nos arquivos principais examinados. A base de pontuações de hardware é atualmente definida em estruturas Python.
+**Observação:** não há implementação de PostgreSQL, RAG ou treinamento de modelo próprio nos arquivos principais examinados.
 
 ---
 
@@ -295,9 +331,9 @@ As funcionalidades disponíveis **não são iguais para todos os jogos**. A tabe
 ### Pré-requisitos
 
 - **Windows 10 ou 11** (o código utiliza APIs específicas do Windows).
-- **Python 3.11** recomendado, pois é a versão declarada no workflow existente.
+- **Python 3.13** ou mais novo (o desenvolvimento usa o 3.14).
 - **Git**, para clonar o repositório.
-- Conexão com a internet para chamadas à **Groq** e eventuais downloads de componentes do ReShade.
+- Internet só para abrir tutoriais, reinstalar apps do Windows e, se escolhida, usar a IA na nuvem.
 - Permissões administrativas ou equivalentes para algumas medições e otimizações de sistema.
 - Jogos e arquivos de configuração compatíveis instalados localmente.
 
@@ -311,7 +347,7 @@ cd RodaLiso-
 ### 2. Crie e ative um ambiente virtual
 
 ```powershell
-py -3.11 -m venv .venv
+py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 ```
 
@@ -319,29 +355,21 @@ py -3.11 -m venv .venv
 
 ### 3. Instale as dependências Python
 
-A versão inspecionada **ainda não inclui um arquivo `requirements.txt`** na raiz. Instale as dependências externas identificadas pelos imports:
+```powershell
+python -m pip install -r requirements.txt
+```
+
+### 4. Explicações com IA (opcional)
+
+**Na nuvem:** crie uma chave gratuita no [site da Groq](https://console.groq.com/keys), abra a aba **Agente de IA**, escolha **IA na nuvem** e cole a chave. Ela fica cifrada pelo Windows em `%LOCALAPPDATA%\RodaLiso`. Nunca coloque a chave no código nem no programa publicado.
+
+**Local:**
 
 ```powershell
-python -m pip install --upgrade pip
-python -m pip install psutil langgraph langchain-core langchain-groq python-dotenv
+python ferramentas/baixar_ia.py
 ```
 
-`tkinter`, `csv`, `ctypes`, `configparser`, `json`, `subprocess`, `urllib`, `zipfile` e outras bibliotecas da biblioteca padrão são utilizadas pelo projeto e não exigem instalação individual por `pip` em uma instalação comum de Python para Windows. Verifique se o seu Python inclui suporte ao Tk.
-
-### 4. Configure o acesso à IA
-
-Crie um arquivo chamado **`api.env`** na raiz do repositório:
-
-```dotenv
-GROQ_API_KEY=sua_chave_da_groq_aqui
-GROQ_MODEL=openai/gpt-oss-20b
-```
-
-Obtenha uma chave no [Groq Console](https://console.groq.com/). O arquivo é carregado em `agent.py` por `python-dotenv`.
-
-**Nunca publique sua chave no GitHub.** O `.gitignore` atual contém uma entrada para `api.env`; confira também os arquivos preparados para commit com `git status` antes de enviar alterações.
-
-> A chamada de IA exige chave válida e acesso ao modelo escolhido. Recursos que dependem do agente podem falhar sem essa configuração.
+Baixa o llama.cpp e o modelo (cerca de 630 MB) para a pasta `ia/`, conferindo o SHA-256 de cada arquivo. Se a pasta existir ao gerar o programa, ela vai junto, e quem joga não baixa nada. Sem ela, o agente usa o texto das regras.
 
 ### 5. Execute a aplicação
 
@@ -351,47 +379,77 @@ python roda_liso.py
 
 Para o monitoramento de FPS, o repositório inclui `PresentMon.exe` na raiz, onde `fps_presentmon.py` espera encontrá-lo. Caso o monitor retorne falhas de ETW, confirme as permissões do Windows e a compatibilidade do executável.
 
-### 6. Permissões para recursos avançados
+### 6. Permissões
 
-Para ações no Registro do Windows, serviços, remoção de componentes e certas medições, talvez seja necessário iniciar o terminal ou aplicativo **como administrador**. Use essas permissões apenas quando realmente precisar do recurso e compreender seus efeitos.
+Precisam de **administrador**: medir o FPS de outro programa (Agente de IA), o Otimizador de SO, a Performance AMD e a trava de FPS do gerador. O Gerador de Quadros funciona sem isso, mas com menos fluidez quando o jogo usa toda a placa de vídeo. Presets não precisam.
+
+### 7. Gerar o programa
+
+```powershell
+python -m pip install -r requirements-dev.txt
+native\compilar.bat                      # só se mudar o código C++ (precisa do Visual Studio Build Tools 2022)
+python -m pytest -q
+python ferramentas\gerar_licencas.py
+pyinstaller --noconfirm RodaLiso.spec
+dist\RodaLiso\RodaLiso.exe --autoteste   # grava o resultado em %LOCALAPPDATA%\RodaLiso\autoteste.txt
+```
+
+O resultado é a pasta `dist/RodaLiso`. Antes de publicar, leia [docs/ANALISE_STEAM.md](docs/ANALISE_STEAM.md).
 
 ---
 
 ## Como usar
 
 <details>
-<summary><strong>Fazer um diagnóstico do PC</strong></summary>
+<summary><strong>Fechar apps que ficam em segundo plano</strong></summary>
 
-1. Abra a aba **Diagnóstico**.
-2. Confira os componentes identificados ou selecione CPU, GPU e RAM.
-3. Selecione um jogo disponível.
-4. Clique em **Verificar Compatibilidade**.
-5. Leia o resultado como uma **estimativa heurística**, não como benchmark.
+1. Abra **Apps em 2º plano**.
+2. Marque os apps que podem ser encerrados.
+3. Ligue a primeira opção e confirme.
+4. Deixe o Roda Liso aberto. O que for fechado aparece no histórico da aba.
+
+</details>
+
+<details>
+<summary><strong>Usar a Performance AMD</strong></summary>
+
+1. Instale o [PawnIO](https://pawnio.eu/) e abra o Roda Liso como administrador, com o notebook na tomada.
+2. Feche o Universal x86 Tuning Utility ou outro programa parecido.
+3. Escolha o consumo (**Máximo que o notebook aceitar** descobre o teto sozinho), o clock ou os dois e clique em **ATIVAR**. Suba o clock um passo por vez e teste no jogo.
+4. Clique em **DESLIGAR** para voltar ao padrão.
 
 </details>
 
 <details>
 <summary><strong>Aplicar um preset gráfico</strong></summary>
 
-1. Abra **Empurrãozinho**.
-2. Escolha um jogo que tenha níveis disponíveis (atualmente, The Witcher 3).
-3. Selecione o nível de qualidade.
-4. Revise a alteração e aplique o preset.
-5. Se a localização automática falhar, escolha manualmente o arquivo original.
-6. Use **Reverter** para recuperar o backup salvo, quando disponível.
+1. Feche o jogo e abra **Empurrãozinho**.
+2. Escolha o jogo e o nível.
+3. Confira, à direita, o que vai mudar no seu arquivo.
+4. Clique em **Aplicar preset**. Se o arquivo não for encontrado, use **Localizar arquivo**.
+5. Não gostou? **Reverter** devolve a configuração original.
 
-**Recomendação:** feche o jogo e faça uma cópia adicional da configuração antes de alterá-la.
+</details>
+
+<details>
+<summary><strong>Usar o Gerador de Quadros</strong></summary>
+
+1. Abra o Roda Liso como administrador (há um botão para isso na aba).
+2. No jogo, escolha o **modo janela** ou janela sem bordas. Para a ampliação em tela cheia valer a pena, use uma resolução menor que a do monitor (por exemplo 1280x720).
+3. Com o jogo na frente, aperte **Alt+B**. Aperte de novo para desligar. O Roda Liso precisa estar aberto (pode ficar minimizado).
+4. Para a trava de FPS, instale o RivaTuner. Sem ele, limite o FPS nas opções do próprio jogo (30 em monitor de 60 Hz).
+5. **Ctrl+Alt+F9** também desliga.
 
 </details>
 
 <details>
 <summary><strong>Ativar o agente de IA</strong></summary>
 
-1. Configure `api.env` e confirme a disponibilidade do PresentMon.
+1. Abra o Roda Liso como administrador.
 2. Abra **Agente de IA**.
 3. Selecione o jogo desejado na interface e a meta de FPS.
 4. Se desejar, habilite a opção de nitidez e escolha uma intensidade.
-5. Clique em **Ativar Agente** e inicie um jogo reconhecido pelo monitor.
+5. Clique em **Ativar Agente** e inicie o jogo.
 6. Aguarde o período inicial de aquecimento e as medições.
 7. Em caso de desempenho insuficiente persistente, analise a recomendação.
 8. **Aceite ou recuse** a aplicação do preset.
@@ -407,7 +465,7 @@ Para ações no Registro do Windows, serviços, remoção de componentes e certa
 1. Abra a aba **Agente de IA**.
 2. Selecione um jogo cadastrado e o nível de nitidez.
 3. Utilize o controle de aplicação do filtro.
-4. Se o ReShade não estiver disponível e a API do jogo for compatível, o programa pode oferecer a instalação.
+4. Se o ReShade não estiver na pasta do jogo, o programa oferece abrir o site oficial.
 5. Para desfazer, use a opção de remoção do filtro.
 
 **Atenção:** efeitos que se integram ao renderizador podem ser incompatíveis com jogos online, anticheats ou outros injetores. O projeto bloqueia CS 2 para esse recurso.
@@ -440,22 +498,30 @@ Para ações no Registro do Windows, serviços, remoção de componentes e certa
 | `monitor.py` | Detecta processos e acompanha o desempenho do jogo. | `fps_presentmon.py` e `otimizador_recursos.py`. |
 | `fps_presentmon.py` | Captura tempos entre quadros e calcula o FPS médio. | PresentMon e arquivos CSV temporários. |
 | `otimizador_recursos.py` | Identifica uso elevado de CPU ou RAM e solicita autorização para fechar aplicativos. | `psutil` e recursos do Windows. |
-| `agent.py` | Coordena a análise de desempenho e a solicitação de autorização. | LangGraph, Groq e `tools.py`. |
-| `tools.py` | Realiza backup e aplica arquivos de presets gráficos. | Arquivos de configuração de cada jogo. |
+| `agent.py` | Coordena a análise de desempenho e a solicitação de autorização. | LangGraph, `ia.py` e `tools.py`. |
+| `ia.py` | Guarda a escolha do usuário: regras, IA local ou nuvem. | `ia_local.py` e `ia_nuvem.py`. |
+| `tools.py` | Fecha o jogo, pede o preset ao motor e reabre. | `presets_motor.py` e Steam. |
+| `presets_motor.py` | Cria o preset a partir do arquivo do usuário, com backup e reversão. | `presets_jogos.py`. |
+| `gerador_quadros.py` | Tela do gerador e ponte com a DLL. | `rl_framegen.dll` (código em `native/`) e `atalho.py`. |
+| `atalho.py` | Registra o atalho escolhido e a janela para trocá-lo. | Windows (`RegisterHotKey`). |
+| `caminhos.py` | Separa os arquivos do programa dos dados do usuário. | Todos os módulos. |
 | `nitidez.py` | Configura o filtro CAS e gerencia a integração com ReShade. | ReShade e shaders. |
-| `otimizador_so.py` | Aplica e tenta reverter ajustes do sistema operacional. | Registro, serviços e PowerShell. |
+| `otimizador_so.py` | Aplica e reverte ajustes do sistema operacional. | Registro, serviços e PowerShell. |
+| `amd_energia.py` | Lê e ajusta o processador, com vigilância de temperatura. | PawnIO. |
+| `segundo_plano.py` | Encerra apps escolhidos que ficaram sem janela. | `psutil` e janelas do Windows. |
+| `paineis.py` | Telas de Performance AMD e Apps em 2º plano, e escolha da IA. | `amd_energia.py`, `segundo_plano.py` e `ia.py`. |
 
 ### Fluxo do agente de IA
 
 | Etapa | Módulo ou ação | O que acontece |
 |:---:|---|---|
 | 1 | Interface | O usuário ativa o agente e define a meta de FPS. |
-| 2 | `monitor.py` | O aplicativo localiza um jogo compatível em execução. |
+| 2 | `monitor.py` | O aplicativo espera o jogo escolhido abrir. |
 | 3 | `fps_presentmon.py` | O PresentMon captura dados de quadros e calcula o FPS. |
 | 4 | Verificação de desempenho | O monitor compara o FPS capturado com a meta configurada. |
 | 5 | Detecção de queda | Caso a taxa fique abaixo da meta pelo período configurado, o agente é acionado. |
 | 6 | `calcular_deficit` | Calcula o déficit percentual e verifica a qualidade gráfica atual, quando possível. |
-| 7 | `sugerir_otimizacao` | Consulta o modelo para gerar a explicação e usa regras Python para escolher o preset. |
+| 7 | `sugerir_otimizacao` | Regras Python escolhem o preset; a IA escolhida, se houver, reescreve a explicação. |
 | 8 | `notificar_windows` | Solicita aprovação do usuário para alterar a configuração. |
 | 9A | Usuário recusa | O fluxo termina sem aplicar alterações. |
 | 9B | Usuário aprova | O fluxo chama `executar_mudancas`. |
@@ -486,30 +552,39 @@ deficit (%) = max(0, (FPS_alvo - FPS_atual) / FPS_alvo × 100)
 
 ```text
 RodaLiso-/
-├── roda_liso.py               # Janela principal; diagnóstico e abas
-├── agent.py                   # Estados, regras e integração com o LLM
-├── monitor.py                 # Detecção de jogos e loop de monitoramento
+├── roda_liso.py               # Janela principal e abas
+├── presets_jogos.py           # Tabelas: opções e valores dos 6 níveis de cada jogo
+├── presets_motor.py           # Cria, aplica e reverte presets
+├── gerador_quadros.py         # Tela do gerador e ponte com a DLL
+├── native/                    # Motor do gerador em C++ e HLSL, e a janela de teste
+├── rl_framegen.dll            # Motor compilado
+├── agent.py                   # Estados e regras do agente
+├── ia.py                      # Escolha: regras, IA local ou nuvem
+├── ia_local.py                # Explicação por IA no próprio PC
+├── ia_nuvem.py                # Explicação por IA na Groq, com a chave do usuário
+├── atalho.py                  # Atalho de teclado do gerador
+├── amd_energia.py             # Consumo e clock da iGPU em notebooks Ryzen
+├── segundo_plano.py           # Apps que ficaram abertos sem janela
+├── paineis.py                 # Telas das duas abas acima
+├── pawnio/                    # Módulo assinado do PawnIO.Modules (LGPL-2.1)
+├── tools.py                   # Fecha, aplica e reabre o jogo
+├── monitor.py                 # Detecção do jogo e loop de monitoramento
 ├── fps_presentmon.py          # Captura de FPS via PresentMon
-├── tools.py                   # Backups, presets e utilidades de processos
 ├── confirmacao.py             # Confirmação nativa do Windows
 ├── otimizador_recursos.py     # Sugestões de liberação de CPU/RAM
 ├── otimizador_so.py           # Painel de ajustes do Windows
 ├── nitidez.py                 # ReShade e nitidez CAS
 ├── tema.py                    # Temas, estilos e componentes da interface
-├── PresentMon.exe             # Ferramenta externa incluída no repositório
-├── capas/                     # Imagens de jogos
-├── presets/                   # Arquivos de configurações por nível
-├── shaders/                   # Arquivos de efeitos gráficos
-├── Rodaliso_Backups/          # Backups de configurações
-├── rodaliso_tema.json         # Preferência de tema
-├── rodaliso_nitidez.json      # Estado do filtro de nitidez
-├── rodaliso_so_backup.json    # Snapshots para reversão de ajustes do SO
-├── .github/workflows/
-│   └── devsecops.yml          # Workflow de segurança e build
-└── ...                        # Pastas históricas, experimentos e arquivos de apoio
+├── caminhos.py                # Pasta do programa x pasta de dados do usuário
+├── PresentMon.exe             # Ferramenta da Intel (MIT)
+├── licencas/                  # Textos de licença de terceiros
+├── ferramentas/               # Gera as licenças e baixa a IA local
+├── tests/                     # Testes automáticos
+├── docs/                      # Análise para a Steam e política de privacidade
+└── RodaLiso.spec              # Receita do programa publicado (lista branca de arquivos)
 ```
 
-**Nota para contribuidores:** pastas históricas, backups e JSONs de estado são mantidos no repositório atual, mas não são todos necessários como fonte da aplicação. Uma separação entre código, dados de exemplo e dados locais facilitará a manutenção.
+Preferências, backups e estado ficam em `%LOCALAPPDATA%\RodaLiso`, nunca na pasta do programa.
 
 ---
 
@@ -527,8 +602,7 @@ O projeto inclui mecanismos de proteção, mas também realiza ações potencial
 
 | Ação | Reversão prevista | Observação |
 |---|---|---|
-| Preset manual | Backup do arquivo original | Depende da cópia ter sido gerada e mantida. |
-| Preset via agente | Backup em `Rodaliso_Backups/` | O jogo pode ser encerrado durante a aplicação. |
+| Preset (manual ou pelo agente) | Original em `%LOCALAPPDATA%\RodaLiso\backups` | Desinstalar o programa não apaga o backup. |
 | Nitidez CAS | Restauração de preset/configuração anterior | Dependência do estado salvo e da instalação do ReShade. |
 | Políticas/serviços do Windows | Snapshot de valores anteriores | Requer privilégios, e o resultado depende do Windows. |
 | Remoção de aplicativos do Windows | Reinstalação ou recuperação parcial | Pode exigir internet, Store, `winget` ou reparo. |
@@ -537,20 +611,15 @@ O projeto inclui mecanismos de proteção, mas também realiza ações potencial
 
 ## Integração contínua (DevSecOps)
 
-Existe um workflow em `.github/workflows/devsecops.yml` que, em pushes para `main`/`master`:
+O workflow `.github/workflows/devsecops.yml` roda a cada push e pull request:
 
-1. Obtém o código por `actions/checkout`.
-2. Prepara Python **3.11**.
-3. Instala ferramentas de análise **Bandit**, **Safety** e **PyInstaller**.
-4. Executa uma verificação estática com Bandit.
-5. Executa uma verificação de dependências com Safety.
-6. Escreve a variável `GROQ_API_KEY` a partir de um **GitHub Actions Secret** no arquivo `api.env`.
-7. Tenta gerar um executável com PyInstaller.
-8. Envia artefatos da pasta `dist/` para o workflow.
+1. **Falha** se houver chave de API ou material de terceiros versionado.
+2. Compila o gerador de quadros em C++.
+3. Roda os testes automáticos.
+4. Analisa o código com Bandit e as dependências com pip-audit.
+5. Gera as licenças e o programa, e confere o pacote com `--autoteste`.
 
-Acompanhe em [**Actions: RodaLiso**](https://github.com/felipeantoniofox/RodaLiso-/actions).
-
-> **Status de maturidade:** as etapas de segurança e build usam `continue-on-error: true`; o workflow **não garante** que os testes tenham passado ou que o `.exe` inclua todos os arquivos auxiliares. O empacotamento precisa considerar `PresentMon.exe`, presets, recursos estáticos e demais dependências de execução. Não há suíte de testes automatizados própria identificada na versão examinada.
+O programa gerado **não leva chave de API**. Acompanhe em [**Actions: RodaLiso**](https://github.com/felipeantoniofox/RodaLiso-/actions).
 
 ---
 
@@ -558,12 +627,14 @@ Acompanhe em [**Actions: RodaLiso**](https://github.com/felipeantoniofox/RodaLis
 
 Abaixo estão **ideias para evolução**, e **não funcionalidades prometidas como prontas**:
 
-- [ ] Criar `requirements.txt` ou `pyproject.toml` com versões controladas.
-- [ ] Adicionar instalador/empacotamento que inclua todos os recursos necessários.
-- [ ] Separar arquivos de estado e backups da pasta de código e do controle de versão.
-- [ ] Adicionar testes automatizados para regras, caminhos, presets e reversões.
-- [ ] Ampliar jogos com presets reais e validados.
-- [ ] Fazer a seleção da interface filtrar explicitamente o jogo monitorado.
+- [x] Criar `requirements.txt` ou `pyproject.toml` com versões controladas.
+- [x] Adicionar instalador/empacotamento que inclua todos os recursos necessários.
+- [x] Separar arquivos de estado e backups da pasta de código e do controle de versão.
+- [x] Adicionar testes automatizados para regras, caminhos, presets e reversões.
+- [ ] Validar cada nível de preset dentro dos jogos e ampliar a lista.
+- [ ] Validar o Gerador de Quadros em jogos reais e em placas NVIDIA e Intel.
+- [ ] Testar a Performance AMD em outros notebooks Ryzen 6000 e 7035.
+- [x] Fazer a seleção da interface filtrar explicitamente o jogo monitorado.
 - [ ] Medir FPS médio, **1% low**, frametime e variação antes/depois de ajustes.
 - [ ] Adicionar histórico de benchmarks reproduzíveis e comparações.
 - [ ] Aprimorar o tratamento de exceções e mensagens de falha de cada integração.
@@ -599,7 +670,7 @@ Não. O monitoramento reconhece um conjunto específico de executáveis e a apli
 <details>
 <summary><strong>Preciso de internet para usar o programa?</strong></summary>
 
-Nem todas as abas exigem internet. As recomendações por LLM dependem do acesso à Groq; instalações e links externos também podem precisar de conexão.
+Não. Só os tutoriais e a reinstalação de apps do Windows usam a rede, além da IA na nuvem, se você escolher essa opção.
 
 </details>
 
@@ -627,7 +698,7 @@ A implementação atual é direcionada ao Windows e utiliza ETW, Registro, Power
 <details>
 <summary><strong>O projeto utiliza um banco PostgreSQL ou RAG?</strong></summary>
 
-Não nos módulos principais atualmente presentes. As pontuações de hardware são cadastradas no Python, enquanto preferências e snapshots usam JSON. A IA consome um modelo externo por API.
+Não nos módulos principais atualmente presentes. Preferências e snapshots usam JSON, e a IA opcional é um modelo local.
 
 </details>
 
@@ -637,19 +708,21 @@ Não nos módulos principais atualmente presentes. As pontuações de hardware s
 
 - [Python](https://www.python.org/): linguagem de programação.
 - [LangGraph](https://github.com/langchain-ai/langgraph): orquestração de agentes e estados.
-- [LangChain](https://python.langchain.com/): componentes de integração com modelos.
-- [Groq](https://groq.com/): serviço de inferência.
+- [llama.cpp](https://github.com/ggml-org/llama.cpp) e [Qwen3](https://huggingface.co/Qwen/Qwen3-0.6B-GGUF): IA local.
+- [PawnIO](https://pawnio.eu/) e [PawnIO.Modules](https://github.com/namazso/PawnIO.Modules): acesso ao processador.
+- [RyzenAdj](https://github.com/FlyGoat/RyzenAdj): documentação dos comandos dos processadores Ryzen.
 - [Intel PresentMon](https://github.com/GameTechDev/PresentMon): ferramenta de análise de apresentação de quadros.
 - [ReShade](https://reshade.me/): plataforma de pós-processamento gráfico.
 - [AMD FidelityFX](https://gpuopen.com/fidelityfx/): família de tecnologias gráficas.
 - [psutil](https://github.com/giampaolo/psutil): informações de recursos e processos.
 - [DXVK](https://github.com/doitsujin/dxvk): camada Direct3D/Vulkan citada nos tutoriais e configurações.
+- [WinUtil](https://github.com/ChrisTitusTech/winutil): base dos ajustes do Otimizador de SO.
 
 **Marcas, jogos e ferramentas mencionados pertencem a seus respectivos titulares.** As integrações com terceiros não implicam endosso oficial.
 
 ### Licenciamento
 
-No momento da elaboração deste README, **não havia um arquivo `LICENSE` identificado na raiz do repositório**. Antes de redistribuir ou aceitar contribuições com regras claras, recomenda-se escolher e adicionar uma licença apropriada e revisar as licenças de componentes de terceiros.
+As licenças do que acompanha o programa estão em `licencas/` e, completas, em `LICENCAS_TERCEIROS.txt` (gerado no build). O projeto **ainda não tem um `LICENSE` próprio**: sem ele, vale “todos os direitos reservados”.
 
 ---
 
@@ -659,7 +732,7 @@ No momento da elaboração deste README, **não havia um arquivo `LICENSE` ident
 
 **Roda Liso: Performance Hub**
 
-Desenvolvido como projeto de software para explorar **diagnóstico, monitoramento, otimização e integração de IA** na experiência de jogos para PC.
+Desenvolvido como projeto de software para explorar **monitoramento, otimização e integração de IA** na experiência de jogos para PC.
 
 [Voltar ao topo](#roda-liso)
 

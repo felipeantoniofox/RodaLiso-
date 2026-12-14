@@ -43,15 +43,14 @@ CANDIDATOS = {
     "teams.exe": "Microsoft Teams",
     "onedrive.exe": "OneDrive",
     "epicgameslauncher.exe": "Epic Games Launcher",
-    # Só a interface web da Steam. Fechar steam.exe pode derrubar o jogo, então não está aqui.
-    # Efeito colateral: o overlay (Shift+Tab) fica indisponível até reabrir a Steam.
-    "steamwebhelper.exe": "Steam (interface/overlay)",
+    # A Steam não entra na lista: fechar steam.exe ou steamwebhelper.exe derruba o overlay, o Steam Input e
+    # até o próprio jogo, e um programa vendido na Steam não deve encerrar o cliente dela.
 }
 
 # Nunca tocar, mesmo que alguém coloque por engano em CANDIDATOS
 PROTEGIDOS = {
-    "witcher3.exe", "cyberpunk2077.exe", "cs2.exe", "gta5.exe", "rdr2.exe",
-    "presentmon.exe", "python.exe", "pythonw.exe", "code.exe",
+    "witcher3.exe", "cyberpunk2077.exe", "cs2.exe", "gta5.exe", "rdr2.exe", "re3.exe", "ac4bfsp.exe",
+    "rodaliso.exe", "steamwebhelper.exe", "presentmon.exe", "python.exe", "pythonw.exe", "code.exe",
     "explorer.exe", "dwm.exe", "csrss.exe", "winlogon.exe", "services.exe",
     "lsass.exe", "svchost.exe", "system", "steam.exe",
 }
@@ -114,7 +113,7 @@ def _janela_confirmacao(jogo: str, motivo: str, grupos: dict) -> bool:
     linhas = []
     for g in sorted(grupos.values(), key=lambda x: x["ram_mb"], reverse=True):
         ram = f"{g['ram_mb'] / 1024:.1f} GB" if g["ram_mb"] >= 1024 else f"{g['ram_mb']:.0f} MB"
-        linhas.append(f"  • {g['nome']} — {ram}, CPU {g['cpu']:.0f}% ({g['procs']} processos)")
+        linhas.append(f"  • {g['nome']} - {ram}, CPU {g['cpu']:.0f}% ({g['procs']} processos)")
     total_gb = sum(g["ram_mb"] for g in grupos.values()) / 1024
 
     texto = (
@@ -133,12 +132,12 @@ def _janela_confirmacao(jogo: str, motivo: str, grupos: dict) -> bool:
 def _fechar(grupos: dict) -> str:
     # 1) pedido educado (sem /F): o app pode salvar o estado e fechar sozinho
     for exe in grupos:
-        subprocess.run(["taskkill", "/IM", exe], capture_output=True, creationflags=_NO_WINDOW)
+        subprocess.run(["taskkill", "/IM", exe], stdin=subprocess.DEVNULL, capture_output=True, creationflags=_NO_WINDOW)
     time.sleep(4)
 
     # 2) o que ainda estiver vivo é encerrado à força
     for exe in grupos:
-        subprocess.run(["taskkill", "/F", "/IM", exe], capture_output=True, creationflags=_NO_WINDOW)
+        subprocess.run(["taskkill", "/F", "/IM", exe], stdin=subprocess.DEVNULL, capture_output=True, creationflags=_NO_WINDOW)
 
     nomes = ", ".join(g["nome"] for g in grupos.values())
     return f"Aplicativos fechados: {nomes}."

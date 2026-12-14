@@ -1,12 +1,31 @@
-import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
-import webbrowser
-import os
 import sys
-import subprocess
+
+if __name__ == "__main__" and "--vigia-amd" in sys.argv:  # processo auxiliar, sem janela: só protege o ajuste da AMD
+    import amd_energia
+    amd_energia.vigiar_processo(int(sys.argv[sys.argv.index("--vigia-amd") + 1]))
+    sys.exit(0)
+
+import ctypes
+import os
 import shutil
 import threading
-import ctypes
+import tkinter as tk
+import tkinter.font as tkfont
+import webbrowser
+from tkinter import filedialog, messagebox, ttk
+
+import presets_motor
+import tema
+from caminhos import migrar_dados_antigos
+from nitidez import (INSTALACAO_AUTOMATICA, JOGOS as JOGOS_NITIDEZ, URL_SITE_RESHADE, aplicar_nitidez,
+                     instalar_reshade, localizar_pasta_exe, remover_nitidez, reshade_precisa_instalar,
+                     salvar_pasta_manual)
+from presets_jogos import JOGOS as JOGOS_PRESETS, NIVEIS
+
+# Saída redirecionada usa cp1252 no Windows: um emoji em um print() não pode derrubar o programa.
+for _saida in (sys.stdout, sys.stderr):
+    if _saida is not None and hasattr(_saida, "reconfigure"):
+        _saida.reconfigure(errors="replace")
 
 # --- NITIDEZ EM TELAS COM ESCALA (125%, 150%...) ---
 # Sem isso o Windows desenha a janela em 96 DPI e AMPLIA a imagem pronta (fica borrada).
@@ -27,67 +46,536 @@ def _px(valor):
     """Converte um tamanho em pixels 'de projeto' (96 DPI) para pixels reais da tela."""
     return int(round(valor * ESCALA_UI))
 
-# Importação condicional do monitoramento da IA
-try:
-    from monitor import iniciar_monitoramento_tempo_real
-except ImportError:
-    def iniciar_monitoramento_tempo_real(limite_fps, segundos_consecutivos=10, delay_inicio_jogo=120):
-        print(f"[Placeholder] Thread de monitoramento da IA iniciada buscando {limite_fps} FPS em segundo plano.")
 
-# Importação condicional do filtro de nitidez (ReShade/CAS)
-try:
-    from nitidez import (NIVEIS_NITIDEZ, aplicar_nitidez, remover_nitidez,
-                         localizar_pasta_exe, salvar_pasta_manual, status_nitidez,
-                         reshade_precisa_instalar, instalar_reshade)
-except ImportError:
-    def reshade_precisa_instalar(*args, **kwargs): return False
-    def instalar_reshade(*args, **kwargs): return False, "Módulo nitidez.py não encontrado na pasta do projeto."
-    NIVEIS_NITIDEZ = {"Baixa (Suave)": 0.3, "Média (Padrão)": 0.5, "Alta (Nítida)": 0.7, "Máxima (Agressiva)": 0.9}
-    def aplicar_nitidez(*args, **kwargs): return False, "Módulo nitidez.py não encontrado na pasta do projeto."
-    def remover_nitidez(*args, **kwargs): return False, "Módulo nitidez.py não encontrado na pasta do projeto."
-    def localizar_pasta_exe(*args, **kwargs): return None
-    def salvar_pasta_manual(*args, **kwargs): return None
-    def status_nitidez(*args, **kwargs): return "Desligado"
+def _forma_arredondada(canvas, x1, y1, x2, y2, raio, **opcoes):
+    """Desenha um retângulo arredondado suave em um Canvas do Tk."""
+    raio = max(2, min(raio, (x2 - x1) / 2, (y2 - y1) / 2))
+    pontos = [
+        x1 + raio, y1, x2 - raio, y1,
+        x2, y1, x2, y1 + raio,
+        x2, y2 - raio, x2, y2,
+        x2 - raio, y2, x1 + raio, y2,
+        x1, y2, x1, y2 - raio,
+        x1, y1 + raio, x1, y1,
+    ]
+    return canvas.create_polygon(pontos, smooth=True, splinesteps=32, **opcoes)
 
-# --- BANCO DE DADOS (Escala 1 a 1000) ---
-CPUS = {
-    "Intel Core i7-950": 150,
-    "Intel Core i3-4130": 150,
-    "Intel Core i5-4590": 280,
-    "Intel Core i5-9400F": 450,
-    "AMD Ryzen 5 5500U": 520,
-    "AMD Ryzen 5 5600X": 720,
-    "AMD Ryzen 5 7535HS": 780,
-    "Intel Core i9-14900K": 980
-}
 
-GPUS = {
-    "Intel HD Graphics 4000": 50,
-    "AMD Radeon Vega 7 (Integrated)": 110,
-    "AMD Radeon 660M (Integrated)": 140,
-    "NVIDIA GTX 750 Ti": 65,
-    "NVIDIA GTX 950": 88,
-    "NVIDIA GTX 960": 95,
-    "NVIDIA GTX 1050 Ti": 102,
-    "NVIDIA GTX 1060 6GB": 160,
-    "NVIDIA RTX 3060": 680,
-    "AMD Radeon RX 7900 XT": 890,
-    "NVIDIA RTX 4090": 1161,
-    "NVIDIA RTX 5090": 1522
-}
+def _clarear_cor(cor, fator=0.12):
+    try:
+        r, g, b = (int(cor[i:i + 2], 16) for i in (1, 3, 5))
+        r, g, b = (min(255, int(c + (255 - c) * fator)) for c in (r, g, b))
+        return f"#{r:02x}{g:02x}{b:02x}"
+    except (TypeError, ValueError):
+        return cor
 
-RAMS = ["256 MB", "512 MB", "1 GB", "2 GB", "4 GB", "8 GB", "16 GB", "32 GB", "64 GB"]
 
-JOGOS = {
-    "CS 2": {"cpu": 200, "gpu": 150, "ram": "4 GB", "capa": "capas/cs2.png"},
-    "GTA V": {"cpu": 400, "gpu": 350, "ram": "8 GB", "capa": "capas/gtav.png"},
-    "Red Dead Redemption 2": {"cpu": 600, "gpu": 550, "ram": "12 GB", "capa": "capas/rdr2.png"},
-    "Cyberpunk 2077": {"cpu": 800, "gpu": 850, "ram": "16 GB", "capa": "capas/cyberpunk.png"},
-    "MW2 2009": {"cpu": 100, "gpu": 45, "ram": "1 GB", "capa": "capas/mw2.png"},
-    "Black Ops 2": {"cpu": 110, "gpu": 50, "ram": "2 GB", "capa": "capas/bo2.png"},
-    "MW3 2011": {"cpu": 100, "gpu": 50, "ram": "2 GB", "capa": "capas/mw3.png"}
-}
+class PainelArredondado(tk.Frame):
+    """Superfície com cantos arredondados que aceita widgets em `conteudo`."""
 
+    _TOKENS = {
+        "#000000": "fundo", "#121212": "painel", "#1a1a1a": "campo", "#222222": "borda",
+        "#38b6ff": "destaque", "#28a745": "ok", "#dc3545": "perigo", "#ff9800": "aviso",
+    }
+
+    def __init__(self, master, papel="painel", borda="#222222", raio=14, padding=18, altura=None):
+        try:
+            fundo_pai = master.cget("bg")
+        except tk.TclError:
+            fundo_pai = "#000000"
+        super().__init__(master, bg=fundo_pai, bd=0, highlightthickness=0)
+        self._papel = papel
+        self._cor_superficie = "#121212" if papel == "painel" else "#1a1a1a"
+        self._token_borda = self._TOKENS.get(borda.lower()) if isinstance(borda, str) else None
+        self._cor_borda = borda
+        self._raio = _px(raio)
+        self._padding = _px(padding)
+        # Pede o mínimo: a largura vem do layout e a altura vem do conteúdo. Precisa sobrar altura para o conteúdo
+        # aparecer, porque o Canvas não dimensiona o que está fora da área visível.
+        self._canvas = tk.Canvas(self, bg=fundo_pai, bd=0, highlightthickness=0, width=1, height=2 * self._padding + 2)
+        self._canvas.pack(fill="both", expand=True)
+        self._altura_fixa = altura is not None
+        self._vigiados = set()
+        self.conteudo = tk.Frame(self._canvas, bg=self._cor_superficie, bd=0, highlightthickness=0)
+        self._janela = self._canvas.create_window(
+            self._padding, self._padding, anchor="nw", window=self.conteudo
+        )
+        if altura is not None:
+            self.configure(height=_px(altura))
+            self.pack_propagate(False)
+            self.grid_propagate(False)
+        self._canvas.bind("<Configure>", self._redesenhar)
+        if altura is None:
+            self.conteudo.bind("<Configure>", self._ajustar_altura_ao_conteudo, add="+")
+            self.after_idle(self._ajustar_altura_ao_conteudo)
+
+    def _ajustar_altura_ao_conteudo(self, _evento=None):
+        try:
+            # O tamanho do quadro interno é imposto pelo Canvas, então ele não avisa quando um texto cresce:
+            # quem avisa são os filhos.
+            for filho in self.conteudo.winfo_children():
+                if filho not in self._vigiados:
+                    self._vigiados.add(filho)
+                    filho.bind("<Configure>", lambda _e: self.after_idle(self._ajustar_altura_ao_conteudo), add="+")
+            altura_pedida = self.conteudo.winfo_reqheight() + 2 * self._padding
+            if altura_pedida > 1 and self._canvas.winfo_reqheight() != altura_pedida:
+                self._canvas.configure(height=altura_pedida)
+                self.winfo_toplevel().event_generate("<<AlturaMudou>>")
+        except tk.TclError:
+            pass
+
+    def _redesenhar(self, _evento=None):
+        largura = self._canvas.winfo_width()
+        altura = self._canvas.winfo_height()
+        if largura < 4 or altura < 4:
+            return
+        self._canvas.delete("superficie")
+        _forma_arredondada(
+            self._canvas, 1, 1, largura - 1, altura - 1, self._raio,
+            fill=self._cor_superficie, outline=self._cor_borda, width=1, tags="superficie"
+        )
+        self._canvas.tag_lower("superficie")
+        interno_l = max(1, largura - 2 * self._padding)
+        interno_a = max(1, altura - 2 * self._padding)
+        self._canvas.coords(self._janela, self._padding, self._padding)
+        self._canvas.itemconfigure(self._janela, width=interno_l, height=interno_a)
+        if not self._altura_fixa:
+            self.after_idle(self._ajustar_altura_ao_conteudo)
+
+    def definir_borda(self, cor):
+        self._token_borda = self._TOKENS.get(cor.lower()) if isinstance(cor, str) else None
+        self._cor_borda = cor
+        self._redesenhar()
+
+    def _aplicar_paleta(self, pal):
+        self._cor_superficie = pal.get(self._papel, self._cor_superficie)
+        if self._token_borda:
+            self._cor_borda = pal[self._token_borda]
+        try:
+            fundo_pai = self.master.cget("bg")
+            self.configure(bg=fundo_pai)
+            self._canvas.configure(bg=fundo_pai)
+        except tk.TclError:
+            pass
+        self.conteudo.configure(bg=self._cor_superficie)
+        self._redesenhar()
+
+
+class ComboModerno(tk.Canvas):
+    """Seletor arredondado com popup escuro, hover e destaque de foco."""
+
+    def __init__(self, master, valores, fonte=("Segoe UI", 10), altura=44):
+        try:
+            fundo_pai = master.cget("bg")
+        except tk.TclError:
+            fundo_pai = "#121212"
+        super().__init__(
+            master, height=_px(altura), bg=fundo_pai, bd=0, highlightthickness=0,
+            cursor="hand2", takefocus=1
+        )
+        self._valores = list(valores)
+        self._valor = ""
+        self._fonte = fonte
+        self._popup = None
+        self._sobre = False
+        self._foco = False
+        self._cores = {
+            "campo": "#1f2630", "borda": "#2a313c", "texto": "#e6edf3",
+            "suave": "#8b949e", "destaque": "#4cc2ff", "painel": "#161b22",
+        }
+        self.bind("<Configure>", self._desenhar)
+        self.bind("<Button-1>", self._alternar_popup)
+        self.bind("<Enter>", lambda _e: self._mudar_sobre(True))
+        self.bind("<Leave>", lambda _e: self._mudar_sobre(False))
+        self.bind("<FocusIn>", lambda _e: self._mudar_foco(True))
+        self.bind("<FocusOut>", lambda _e: self._mudar_foco(False))
+        self.bind("<Return>", self._alternar_popup)
+        self.bind("<space>", self._alternar_popup)
+        self.bind("<Escape>", lambda _e: self._fechar_popup())
+        self.bind("<Down>", lambda _e: self._mover(1))
+        self.bind("<Up>", lambda _e: self._mover(-1))
+
+    def _mudar_sobre(self, ativo):
+        self._sobre = ativo
+        self._desenhar()
+
+    def _mudar_foco(self, ativo):
+        self._foco = ativo
+        self._desenhar()
+
+    def _desenhar(self, _evento=None):
+        largura, altura = self.winfo_width(), self.winfo_height()
+        if largura < 4 or altura < 4:
+            return
+        self.delete("all")
+        cor_borda = self._cores["destaque"] if (self._foco or self._popup) else self._cores["borda"]
+        cor_campo = _clarear_cor(self._cores["campo"], 0.045) if self._sobre else self._cores["campo"]
+        _forma_arredondada(
+            self, 1, 1, largura - 1, altura - 1, _px(10),
+            fill=cor_campo, outline=cor_borda, width=2 if (self._foco or self._popup) else 1
+        )
+        texto = self._valor or "Selecione uma opção"
+        cabe = largura - _px(46)
+        if tkfont.Font(font=self._fonte).measure(texto) > cabe:
+            while texto and tkfont.Font(font=self._fonte).measure(texto + "…") > cabe:
+                texto = texto[:-1]
+            texto += "…"
+        self.create_text(
+            _px(14), altura / 2, text=texto, anchor="w", font=self._fonte,
+            fill=self._cores["texto"] if self._valor else self._cores["suave"]
+        )
+        x = largura - _px(17)
+        y = altura / 2
+        self.create_line(x - _px(4), y - _px(2), x, y + _px(2), fill=self._cores["suave"], width=2)
+        self.create_line(x, y + _px(2), x + _px(4), y - _px(2), fill=self._cores["suave"], width=2)
+
+    def _alternar_popup(self, _evento=None):
+        self.focus_set()
+        if self._popup and self._popup.winfo_exists():
+            self._fechar_popup()
+        else:
+            self._abrir_popup()
+        return "break"
+
+    def _abrir_popup(self):
+        if not self._valores:
+            return
+        topo = tk.Toplevel(self)
+        self._popup = topo
+        topo.withdraw()
+        topo.overrideredirect(True)
+        topo.transient(self.winfo_toplevel())
+        transparente = "#010203"
+        topo.configure(bg=transparente)
+        try:
+            topo.wm_attributes("-transparentcolor", transparente)
+        except tk.TclError:
+            transparente = self._cores["painel"]
+            topo.configure(bg=transparente)
+        largura = max(self.winfo_width(), _px(220))
+        linhas = min(8, len(self._valores))
+        altura_linha = _px(36)
+        margem = _px(6)
+        altura = linhas * altura_linha + margem * 2
+        x = self.winfo_rootx()
+        y = self.winfo_rooty() + self.winfo_height() + _px(4)
+        if y + altura > self.winfo_screenheight() - _px(12):
+            y = self.winfo_rooty() - altura - _px(4)
+        topo.geometry(f"{largura}x{altura}+{x}+{y}")
+
+        caixa = tk.Canvas(
+            topo, width=largura, height=altura, bg=transparente, bd=0,
+            highlightthickness=0, cursor="hand2", takefocus=1
+        )
+        caixa.pack(fill="both", expand=True)
+        atual = self._valores.index(self._valor) if self._valor in self._valores else 0
+        estado = {
+            "ativo": atual,
+            "inicio": max(0, min(atual - linhas // 2, len(self._valores) - linhas)),
+        }
+
+        def manter_visivel():
+            if estado["ativo"] < estado["inicio"]:
+                estado["inicio"] = estado["ativo"]
+            elif estado["ativo"] >= estado["inicio"] + linhas:
+                estado["inicio"] = estado["ativo"] - linhas + 1
+
+        def desenhar_opcoes():
+            caixa.delete("all")
+            _forma_arredondada(
+                caixa, 1, 1, largura - 1, altura - 1, _px(11),
+                fill=self._cores["painel"], outline=self._cores["borda"], width=1
+            )
+            fim = min(len(self._valores), estado["inicio"] + linhas)
+            for posicao, indice in enumerate(range(estado["inicio"], fim)):
+                y1 = margem + posicao * altura_linha
+                y2 = y1 + altura_linha
+                if indice == estado["ativo"]:
+                    _forma_arredondada(
+                        caixa, margem, y1 + _px(2), largura - margem, y2 - _px(2), _px(8),
+                        fill=_clarear_cor(self._cores["campo"], 0.08), outline=""
+                    )
+                    caixa.create_rectangle(
+                        margem, y1 + _px(10), margem + _px(3), y2 - _px(10),
+                        fill=self._cores["destaque"], outline=""
+                    )
+                caixa.create_text(
+                    margem + _px(14), (y1 + y2) / 2, text=self._valores[indice],
+                    anchor="w", font=self._fonte, fill=self._cores["texto"]
+                )
+                if self._valores[indice] == self._valor:
+                    caixa.create_text(
+                        largura - margem - _px(12), (y1 + y2) / 2, text="\u2713",
+                        anchor="e", font=("Segoe UI", 10, "bold"), fill=self._cores["destaque"]
+                    )
+
+        def indice_do_mouse(evento):
+            posicao = int((evento.y - margem) // altura_linha)
+            if 0 <= posicao < linhas:
+                indice = estado["inicio"] + posicao
+                if indice < len(self._valores):
+                    return indice
+            return None
+
+        def escolher(_evento=None):
+            indice = estado["ativo"]
+            if _evento is not None and getattr(_evento, "num", None) == 1:
+                indice_apontado = indice_do_mouse(_evento)
+                if indice_apontado is not None:
+                    indice = indice_apontado
+            if 0 <= indice < len(self._valores):
+                self.set(self._valores[indice])
+                self._fechar_popup()
+                self.event_generate("<<ComboboxSelected>>")
+            return "break"
+
+        def acompanhar_mouse(evento):
+            indice = indice_do_mouse(evento)
+            if indice is not None and indice != estado["ativo"]:
+                estado["ativo"] = indice
+                desenhar_opcoes()
+
+        def mover_popup(passo):
+            estado["ativo"] = max(0, min(len(self._valores) - 1, estado["ativo"] + passo))
+            manter_visivel()
+            desenhar_opcoes()
+            return "break"
+
+        def rolar(evento):
+            passo = -1 if evento.delta > 0 else 1
+            limite = max(0, len(self._valores) - linhas)
+            estado["inicio"] = max(0, min(limite, estado["inicio"] + passo))
+            estado["ativo"] = max(
+                estado["inicio"], min(estado["ativo"], estado["inicio"] + linhas - 1)
+            )
+            desenhar_opcoes()
+            return "break"
+
+        desenhar_opcoes()
+        caixa.bind("<Motion>", acompanhar_mouse)
+        caixa.bind("<ButtonRelease-1>", escolher)
+        caixa.bind("<Return>", escolher)
+        caixa.bind("<Up>", lambda _e: mover_popup(-1))
+        caixa.bind("<Down>", lambda _e: mover_popup(1))
+        caixa.bind("<MouseWheel>", rolar)
+        caixa.bind("<Escape>", lambda _e: self._fechar_popup())
+        topo.bind("<FocusOut>", lambda _e: topo.after(80, self._fechar_se_perdeu_foco))
+        topo.deiconify()
+        topo.lift()
+        caixa.focus_set()
+        self._desenhar()
+
+    def _fechar_se_perdeu_foco(self):
+        if self._popup and self._popup.winfo_exists():
+            foco = self._popup.focus_get()
+            if foco is None:
+                self._fechar_popup()
+
+    def _fechar_popup(self):
+        if self._popup and self._popup.winfo_exists():
+            self._popup.destroy()
+        self._popup = None
+        self._desenhar()
+
+    def _mover(self, passo):
+        if not self._valores:
+            return "break"
+        atual = self._valores.index(self._valor) if self._valor in self._valores else -1
+        self.set(self._valores[(atual + passo) % len(self._valores)])
+        self.event_generate("<<ComboboxSelected>>")
+        return "break"
+
+    def get(self):
+        return self._valor
+
+    def set(self, valor):
+        self._valor = str(valor)
+        self._desenhar()
+
+    def current(self, indice=None):
+        if indice is None:
+            return self._valores.index(self._valor) if self._valor in self._valores else -1
+        if 0 <= indice < len(self._valores):
+            self.set(self._valores[indice])
+
+    def configurar_valores(self, valores):
+        self._valores = list(valores)
+        if self._valor not in self._valores:
+            self.set("")
+
+    def _aplicar_paleta(self, pal):
+        self._cores.update({k: pal[k] for k in self._cores if k in pal})
+        try:
+            self.configure(bg=self.master.cget("bg"))
+        except tk.TclError:
+            pass
+        self._desenhar()
+
+
+class BotaoModerno(tk.Canvas):
+    """Botão primário arredondado com estados de hover e clique."""
+
+    def __init__(self, master, texto, comando, fonte=("Segoe UI", 10, "bold"), altura=46):
+        try:
+            fundo_pai = master.cget("bg")
+        except tk.TclError:
+            fundo_pai = "#121212"
+        super().__init__(master, height=_px(altura), bg=fundo_pai, bd=0, highlightthickness=0, cursor="hand2")
+        self._texto = texto
+        self._comando = comando
+        self._fonte = fonte
+        self._cor = "#2f81f7"
+        self._sobre = False
+        self._pressionado = False
+        self.bind("<Configure>", self._desenhar)
+        self.bind("<Enter>", lambda _e: self._estado(sobre=True))
+        self.bind("<Leave>", lambda _e: self._estado(sobre=False, pressionado=False))
+        self.bind("<ButtonPress-1>", lambda _e: self._estado(pressionado=True))
+        self.bind("<ButtonRelease-1>", self._clicar)
+
+    def _estado(self, sobre=None, pressionado=None):
+        if sobre is not None:
+            self._sobre = sobre
+        if pressionado is not None:
+            self._pressionado = pressionado
+        self._desenhar()
+
+    def _clicar(self, evento):
+        estava_pressionado = self._pressionado
+        self._pressionado = False
+        self._desenhar()
+        if estava_pressionado and 0 <= evento.x <= self.winfo_width() and 0 <= evento.y <= self.winfo_height():
+            self._comando()
+
+    def _desenhar(self, _evento=None):
+        largura, altura = self.winfo_width(), self.winfo_height()
+        if largura < 4 or altura < 4:
+            return
+        self.delete("all")
+        cor = _clarear_cor(self._cor, 0.12 if self._sobre else 0.0)
+        if self._pressionado:
+            cor = self._cor
+        _forma_arredondada(self, 1, 1, largura - 1, altura - 1, _px(10), fill=cor, outline=cor)
+        self.create_text(largura / 2, altura / 2, text=self._texto, font=self._fonte, fill="#ffffff")
+
+    def _aplicar_paleta(self, pal):
+        self._cor = pal.get("azul", self._cor)
+        try:
+            self.configure(bg=self.master.cget("bg"))
+        except tk.TclError:
+            pass
+        self._desenhar()
+
+
+class AreaRolavel(tk.Frame):
+    """Conteúdo de uma aba: ocupa a altura toda e, se não couber (tela pequena), ganha rolagem."""
+
+    def __init__(self, master):
+        super().__init__(master, bg="#000000")
+        self.canvas = tk.Canvas(self, bg="#000000", bd=0, highlightthickness=0, width=1, height=1)
+        self.canvas.pack(fill="both", expand=True)
+        self.conteudo = tk.Frame(self.canvas, bg="#000000", padx=_px(26), pady=_px(22))
+        self._janela = self.canvas.create_window(0, 0, anchor="nw", window=self.conteudo)
+        # sobre a margem direita, para a largura do conteúdo não mudar quando a barra aparece
+        self._barra = tema.BarraRolagem(self, command=self.canvas.yview)
+        self._agendado = False
+        self.canvas.configure(yscrollcommand=self._barra.set)
+        self.canvas.bind("<Configure>", self._agendar)
+        self.winfo_toplevel().bind("<<AlturaMudou>>", self._agendar, add="+")
+
+    def _agendar(self, _evento=None):
+        if not self._agendado:
+            self._agendado = True
+            self.after(15, self._ajustar)  # depois que o Tk propagar a altura nova pelos quadros
+
+    def _ajustar(self):
+        self._agendado = False
+        largura, visivel = self.canvas.winfo_width(), self.canvas.winfo_height()
+        altura = max(visivel, self.conteudo.winfo_reqheight())
+        self.canvas.itemconfigure(self._janela, width=largura, height=altura)
+        self.canvas.configure(scrollregion=(0, 0, largura, altura))
+        if altura > visivel:
+            self._barra.place(relx=1.0, x=-_px(4), y=0, anchor="ne", relheight=1.0)
+        else:
+            self._barra.place_forget()
+
+    def rolar(self, evento):
+        if self.conteudo.winfo_height() > self.canvas.winfo_height():
+            self.canvas.yview_scroll(-1 if evento.delta > 0 else 1, "units")
+
+
+def _duas_colunas(corpo, esquerda, direita, pesos=(1, 1)):
+    """Dois cartões lado a lado; um embaixo do outro quando a janela está estreita."""
+    estado = {"empilhado": None}
+    for i in (0, 1):
+        corpo.grid_columnconfigure(i, weight=pesos[i], uniform="colunas")
+
+    def organizar(_evento=None):
+        largura = corpo.winfo_width()
+        empilhar = 1 < largura < _px(620)
+        if empilhar == estado["empilhado"]:
+            return
+        estado["empilhado"] = empilhar
+        corpo.grid_rowconfigure(0, weight=0 if empilhar else 1)
+        corpo.grid_rowconfigure(1, weight=1 if empilhar else 0)
+        if empilhar:
+            esquerda.grid(row=0, column=0, columnspan=2, sticky="nsew", padx=0, pady=(0, _px(14)))
+            direita.grid(row=1, column=0, columnspan=2, sticky="nsew", padx=0, pady=0)
+        else:
+            esquerda.grid(row=0, column=0, columnspan=1, sticky="nsew", padx=(0, _px(8)), pady=0)
+            direita.grid(row=0, column=1, columnspan=1, sticky="nsew", padx=(_px(8), 0), pady=0)
+        corpo.winfo_toplevel().event_generate("<<AlturaMudou>>")
+
+    corpo.bind("<Configure>", organizar)
+    organizar()
+
+
+def _quebrar(rotulo, margem=4):
+    """Quebra o texto na largura que o rótulo realmente tem (precisa de fill="x"). Devolve o rótulo."""
+    def ajustar(evento):
+        nova = max(80, evento.width - margem)
+        if abs(int(str(rotulo.cget("wraplength")) or 0) - nova) > 1:
+            rotulo.configure(wraplength=nova)
+    rotulo.bind("<Configure>", ajustar, add="+")
+    return rotulo
+
+
+def _cabecalho_aba(master, titulo, subtitulo):
+    cabecalho = tk.Frame(master, bg="#000000")
+    cabecalho.pack(fill="x", pady=(0, _px(16)))
+    tk.Label(
+        cabecalho, text=titulo, font=(tema.FONTE, 20, "bold"),
+        fg="#ffffff", bg="#000000", anchor="w"
+    ).pack(fill="x")
+    _quebrar(tk.Label(
+        cabecalho, text=subtitulo, font=(tema.FONTE, 10),
+        fg="#aaaaaa", bg="#000000", anchor="w", justify="left"
+    )).pack(fill="x", pady=(_px(4), 0))
+    return cabecalho
+
+
+def _titulo_card(master, titulo, subtitulo=None):
+    tk.Label(
+        master, text=titulo, font=(tema.FONTE, 13, "bold"),
+        fg="#ffffff", bg="#121212", anchor="w", justify="left"
+    ).pack(fill="x")
+    if subtitulo:
+        _quebrar(tk.Label(
+            master, text=subtitulo, font=(tema.FONTE, 9),
+            fg="#aaaaaa", bg="#121212", anchor="w", justify="left"
+        )).pack(fill="x", pady=(_px(4), _px(16)))
+
+
+def _botao_acao(master, texto, comando=None, cor="#2f81f7", state="normal"):
+    return tk.Button(
+        master, text=texto, command=comando, state=state,
+        bg=cor, activebackground=_clarear_cor(cor, 0.1), fg="white",
+        activeforeground="white", disabledforeground="#7d8590",
+        font=(tema.FONTE, 10, "bold"), relief="flat", bd=0,
+        padx=_px(16), pady=_px(10), cursor="hand2"
+    )
+
+# --- DADOS DAS ABAS ---
 TUTORIAIS = {
     "Limpeza de Sistema e Debloat": {
         "desc": "Remova aplicativos desnecessários em segundo plano do Windows 10/11 para liberar memória RAM e ciclos de CPU.",
@@ -116,161 +604,47 @@ TUTORIAIS = {
 }
 
 FIXES = {
-    "Assassin's Creed 4 Black Flag 2013 - Resolução de Crash": {
-        "arquivo_alvo": "GFXSettings.AC4BFSP.xml",
-        "descricao": "Diminui a probabilidade de o jogo fechar sozinho em cenas aleatórias.",
-        "conteudo": "-ignoreDifferentVideoCard\n-DX11\n-unlimitedcputails\n-strMemLim 4096\n-BFM\n-frameLimit 0"
+    "GTA V - Janela sem bordas": {
+        "arquivo_alvo": "commandline.txt",
+        "descricao": "Faz o jogo abrir em janela sem bordas, o modo que o Gerador de Quadros precisa. "
+                     "Salve na pasta onde está o GTA5.exe.",
+        "conteudo": "-borderless\n"
+    },
+    "GTA V - Não perder os gráficos ao trocar de placa": {
+        "arquivo_alvo": "commandline.txt",
+        "descricao": "Impede o jogo de apagar suas configurações gráficas quando detecta outra placa de vídeo "
+                     "(comum em notebooks com duas placas). Salve na pasta onde está o GTA5.exe.",
+        "conteudo": "-ignoreDifferentVideoCard\n"
     },
     "CS 2 - Autoexec de Alto Desempenho": {
         "arquivo_alvo": "autoexec.cfg",
-        "descricao": "Otimiza a taxa de quadros (FPS), reduz o input lag e desativa efeitos visuais pesados.",
-        "conteudo": "fps_max 0\ncl_forcepreload 1\nr_drawtracers_firstperson 0\nengine_low_latency_sleep_after_client_tick true\n"
+        "descricao": "Remove o limite de FPS e ajusta a espera entre quadros. Salve em game\\csgo\\cfg. Se você já tem "
+                     "um autoexec.cfg com atalhos seus, copie as linhas para ele em vez de substituir.",
+        "conteudo": "fps_max 0\nengine_low_latency_sleep_after_client_tick true\n"
     },
-    "Cyberpunk 2077 - Stutter Fix": {
-        "arquivo_alvo": "engine_config.ini",
-        "descricao": "Melhora o carregamento assíncrono de arquivos para evitar quedas bruscas de FPS na cidade.",
-        "conteudo": "[Streaming]\nAsyncEngineLoading = true\nDisableAsyncLoading = false\n"
-    },
-    "Geral - Fix de DXVK para Placas Antigas": {
+    "Geral - DXVK com menos atraso": {
         "arquivo_alvo": "dxvk.conf",
-        "descricao": "Força a compilação de shaders em segundo plano para jogos convertidos de DirectX para Vulkan.",
-        "conteudo": "dxvk.enableAsync = true\ndxvk.numCompilerThreads = 0\n"
+        "descricao": "Só para jogos em que você já usa o DXVK: reduz a fila de quadros e o atraso dos comandos. "
+                     "Salve na pasta do executável do jogo.",
+        "conteudo": "dxgi.maxFrameLatency = 1\nd3d9.maxFrameLatency = 1\n"
     }
 }
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-USER_HOME = os.path.expanduser("~") 
-LOCAL_APP_DATA = os.environ.get('LOCALAPPDATA', '') 
-
-PRESETS_EMPURRAO = {
-    "The Witcher 3 2015": {
-        "arquivo_alvo": "user.settings", 
-        "descricao_geral": "Ajuste de gráficos do jogo conforme pastas selecionadas.",
-        "pasta_backup": os.path.join(BASE_DIR, "presets", "The Witcher 3 2015", "original antes das modificações"),
-        "caminhos_comuns": [
-            os.path.join(USER_HOME, "Documents", "The Witcher 3", "user.settings"),
-            os.path.join(USER_HOME, "OneDrive", "Documentos", "The Witcher 3", "user.settings"),
-            os.path.join(USER_HOME, "Documentos", "The Witcher 3", "user.settings")
-        ],
-        "niveis": {
-            "Nível 1 - Mais Baixo (Máx. FPS)": {
-                "arquivo": os.path.join(BASE_DIR, "presets", "The Witcher 3 2015", "Mais Baixo", "user.settings"), 
-                "img": os.path.join(BASE_DIR, "presets", "The Witcher 3 2015", "Mais Baixo", "preview.png")
-            },
-            "Nível 2 - Baixo": {
-                "arquivo": os.path.join(BASE_DIR, "presets", "The Witcher 3 2015", "baixo", "user.settings"), 
-                "img": os.path.join(BASE_DIR, "presets", "The Witcher 3 2015", "baixo", "preview.png")
-            },
-            "Nível 3 - Normal": {
-                "arquivo": os.path.join(BASE_DIR, "presets", "The Witcher 3 2015", "normal", "user.settings"), 
-                "img": os.path.join(BASE_DIR, "presets", "The Witcher 3 2015", "normal", "preview.png")
-            },
-            "Nível 4 - Alto": {
-                "arquivo": os.path.join(BASE_DIR, "presets", "The Witcher 3 2015", "alto", "user.settings"), 
-                "img": os.path.join(BASE_DIR, "presets", "The Witcher 3 2015", "alto", "preview.png")
-            },
-            "Nível 5 - Muito Alto": {
-                "arquivo": os.path.join(BASE_DIR, "presets", "The Witcher 3 2015", "muito alto", "user.settings"), 
-                "img": os.path.join(BASE_DIR, "presets", "The Witcher 3 2015", "muito alto", "preview.png")
-            },
-            "Nível 6 - Ultra (Empurrãozinho)": {
-                "arquivo": os.path.join(BASE_DIR, "presets", "The Witcher 3 2015", "ultra", "user.settings"), 
-                "img": os.path.join(BASE_DIR, "presets", "The Witcher 3 2015", "ultra", "preview.png")
-            }
-        }
-    },
-    "Cyberpunk 2077": {
-        "arquivo_alvo": "UserSettings.json",
-        "descricao_geral": "Desativa opções pesadas do motor gráfico.",
-        "pasta_backup": os.path.join(BASE_DIR, "presets", "cyberpunk", "original antes das modificações"),
-        "caminhos_comuns": [
-            os.path.join(LOCAL_APP_DATA, "CD Projekt Red", "Cyberpunk 2077", "UserSettings.json")
-        ],
-        "niveis": {} 
-    }
-}
-
-# --- AUTO-DETECÇÃO DE HARDWARE ---
-def auto_detectar_hardware():
-    cpu_encontrada, gpu_encontrada, ram_encontrada = "", "", ""
-    try:
-        cmd_cpu = 'powershell "Get-CimInstance Win32_Processor | Select-Object -ExpandProperty Name"'
-        out_cpu = subprocess.check_output(cmd_cpu, shell=True, text=True, encoding="utf-8", errors="ignore").strip()
-        for c in CPUS.keys():
-            modelo = c.replace("Intel ", "").replace("Core ", "").replace("AMD ", "").replace("Ryzen ", "")
-            if modelo.lower() in out_cpu.lower():
-                cpu_encontrada = c
-                break
-
-        cmd_gpu = 'powershell "Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name"'
-        out_gpu = subprocess.check_output(cmd_gpu, shell=True, text=True, encoding="utf-8", errors="ignore").strip()
-        for g in GPUS.keys():
-            modelo = g.replace("NVIDIA ", "").replace("AMD ", "").replace("Intel ", "")
-            if modelo.lower() in out_gpu.lower():
-                gpu_encontrada = g
-                break
-
-        cmd_ram = 'powershell "(Get-CimInstance Win32_PhysicalMemory | Measure-Object -Property Capacity -Sum).Sum"'
-        out_ram = subprocess.check_output(cmd_ram, shell=True, text=True, encoding="utf-8", errors="ignore").strip()
-        if out_ram.isdigit():
-            gb = round(int(out_ram) / (1024**3))
-            ram_encontrada = f"{gb} GB"
-    except Exception:
-        pass
-
-    return cpu_encontrada, gpu_encontrada, ram_encontrada
-
-# --- FUNÇÕES AUXILIARES ---
-def converter_ram_para_mb(ram_str):
-    partes = ram_str.strip().split()
-    valor = int(partes[0])
-    unidade = partes[1].upper()
-    return valor * 1024 if unidade == "GB" else valor
+# O que esperar de cada um dos 6 níveis (a tabela de valores está em presets_jogos.py)
+DESCRICAO_NIVEIS = (
+    "Abaixo do mínimo que o menu do jogo permite. Perde muita qualidade de imagem: é para PCs que não conseguem "
+    "rodar o jogo de outra forma.",
+    "Quase tudo no mínimo. Para PCs fracos.",
+    "Equilíbrio para PCs de entrada.",
+    "Boa imagem em placas intermediárias.",
+    "Qualidade alta. Pede uma placa de vídeo boa.",
+    "Tudo no máximo. Para PCs fortes: este nível diminui o FPS.",
+)
+LIMITES_FPS = {"Não alterar": None, "Sem limite": 0, "30 FPS": 30, "40 FPS": 40, "45 FPS": 45, "60 FPS": 60,
+               "72 FPS": 72, "90 FPS": 90, "120 FPS": 120}
 
 def abrir_video(url):
     webbrowser.open(url)
-
-# --- LÓGICA DA ABA 1 (DIAGNÓSTICO) ---
-def atualizar_jogo_selecionado(event=None):
-    jogo = combo_jogos.get()
-    if jogo in JOGOS:
-        caminho_capa = JOGOS[jogo]["capa"]
-        if os.path.exists(caminho_capa):
-            try:
-                img = tk.PhotoImage(file=caminho_capa)
-                lbl_imagem_jogo.config(image=img, text="")
-                lbl_imagem_jogo.image = img
-            except Exception:
-                lbl_imagem_jogo.config(image="", text="🖼️ [Imagem do Jogo]", fg="#888888")
-        else:
-            lbl_imagem_jogo.config(image="", text="🖼️ [Capa não encontrada]", fg="#888888")
-
-def verificar_compatibilidade():
-    cpu_escolhida = combo_cpu.get()
-    gpu_escolhida = combo_gpu.get()
-    ram_escolhida = combo_ram.get()
-    jogo_escolhido = combo_jogos.get()
-
-    if not all([cpu_escolhida, gpu_escolhida, ram_escolhida, jogo_escolhido]):
-        lbl_resultado.config(text="⚠️ Selecione todos os campos!", fg="#ffc107")
-        return
-
-    pontos_cpu = CPUS[cpu_escolhida]
-    pontos_gpu = GPUS[gpu_escolhida]
-    ram_pc_mb = converter_ram_para_mb(ram_escolhida)
-    
-    req_cpu = JOGOS[jogo_escolhido]["cpu"]
-    req_gpu = JOGOS[jogo_escolhido]["gpu"]
-    req_ram_mb = converter_ram_para_mb(JOGOS[jogo_escolhido]["ram"])
-
-    if pontos_cpu >= req_cpu and pontos_gpu >= req_gpu and ram_pc_mb >= req_ram_mb:
-        lbl_resultado.config(text=f"🟢 RODA LISO!\nScore Hardware: {pontos_cpu + pontos_gpu}/2000", fg="#28a745")
-    elif ram_pc_mb < req_ram_mb:
-        lbl_resultado.config(text=f"🔴 MEMÓRIA INSUFICIENTE\nRequisito: {JOGOS[jogo_escolhido]['ram']}\nVocê tem: {ram_escolhida}", fg="#dc3545")
-    else:
-        gargalo = "GPU" if pontos_gpu < req_gpu else "CPU"
-        diff = req_gpu - pontos_gpu if gargalo == "GPU" else req_cpu - pontos_cpu
-        lbl_resultado.config(text=f"🟡 GARGALO DETECTADO ({gargalo})\nFaltam {diff} pts de performance.", fg="#ffc107")
 
 # --- LÓGICA DA ABA 2 (TUTORIAIS CLEAN) ---
 def selecionar_tutorial(event=None):
@@ -293,240 +667,195 @@ def atualizar_descricao_fix(event=None):
         txt_preview_fix.insert(tk.END, dados["conteudo"])
         txt_preview_fix.config(state="disabled")
 
+def _copia_de_seguranca(caminho):
+    """Copia para .bak sem nunca sobrescrever uma cópia anterior (a primeira é o arquivo original)."""
+    destino, n = caminho + ".bak", 2
+    while os.path.exists(destino):
+        destino, n = f"{caminho}.bak{n}", n + 1
+    shutil.copy2(caminho, destino)
+    return destino
+
 def aplicar_correcao_arquivo():
-    fix_selecionado = combo_fixes.get()
-    if not fix_selecionado or fix_selecionado not in FIXES:
-        lbl_resultado_fix.config(text="⚠️ Selecione uma correção!", fg="#ffc107")
+    dados_fix = FIXES.get(combo_fixes.get())
+    if not dados_fix:
+        lbl_resultado_fix.config(text="Selecione uma correção.", fg="#ff9800")
         return
 
-    dados_fix = FIXES[fix_selecionado]
     nome_arquivo = dados_fix["arquivo_alvo"]
-
     caminho_destino = filedialog.asksaveasfilename(
         title=f"Selecione a pasta do jogo para salvar {nome_arquivo}",
         initialfile=nome_arquivo,
-        filetypes=[("Arquivos de Configuração", "*.txt *.cfg *.ini *.conf *.xml"), ("Todos os Arquivos", "*.*")]
+        filetypes=[(nome_arquivo, nome_arquivo), ("Todos os arquivos", "*.*")]
     )
-
-    if caminho_destino:
-        try:
-            if os.path.exists(caminho_destino):
-                shutil.copyfile(caminho_destino, caminho_destino + ".bak")
-
-            with open(caminho_destino, "w", encoding="utf-8") as f:
-                f.write(dados_fix["conteudo"])
-
-            lbl_resultado_fix.config(text=f"🟢 SUCESSO!\n'{os.path.basename(caminho_destino)}' aplicado com backup.", fg="#28a745")
-        except Exception as e:
-            lbl_resultado_fix.config(text=f"🔴 ERRO AO GRAVAR: {e}", fg="#dc3545")
-
-# --- LÓGICA DA ABA 4 (PERFORMANCE AMD) ---
-def aplicar_tuning_amd():
+    if not caminho_destino:
+        return
+    if os.path.basename(caminho_destino).lower() != nome_arquivo:
+        lbl_resultado_fix.config(text=f"O arquivo precisa se chamar {nome_arquivo}. Nada foi gravado.", fg="#dc3545")
+        return
     try:
-        temp_limit = int(sp_temp.get())
-        tdp_watts = int(sp_tdp.get())
-        igpu_offset = int(sp_igpu.get())
-        usar_tdp = var_tdp_check.get()
-
-        tdp_mw = tdp_watts * 1000 if usar_tdp else 35000
-
-        cmd_args = (
-            f"Output: --tctl-temp={temp_limit} --apu-skin-temp={temp_limit} "
-            f"--stapm-limit={tdp_mw} --fast-limit={tdp_mw} --slow-limit={tdp_mw} "
-            f"--vrm-current=74000 --gfx-clk={1000 + igpu_offset}"
-        )
-        lbl_amd_output.config(text=cmd_args, fg="#28a745")
-    except ValueError:
-        lbl_amd_output.config(text="⚠️ Insira valores numéricos válidos!", fg="#dc3545")
+        copia = _copia_de_seguranca(caminho_destino) if os.path.exists(caminho_destino) else None
+        with open(caminho_destino, "w", encoding="utf-8") as f:
+            f.write(dados_fix["conteudo"])
+        detalhe = (f"O anterior foi guardado como {os.path.basename(copia)}, na mesma pasta." if copia
+                   else "Para desfazer, apague esse arquivo.")
+        lbl_resultado_fix.config(text=f"{nome_arquivo} gravado. {detalhe}", fg="#28a745")
+    except OSError as e:
+        lbl_resultado_fix.config(text=f"Não consegui gravar: {e.strerror or e}", fg="#dc3545")
 
 # --- LÓGICA DA ABA 5 (EMPURRÃOZINHO) ---
-img_thumbnail_atual = None
-img_zoom_atual = None
-caminho_arquivo_modificado_atual = None
-pasta_backup_atual = None
+def _cor(sucesso):
+    return "#28a745" if sucesso else "#dc3545"
+
+def _limite_escolhido(jogo):
+    return LIMITES_FPS[combo_limite_empurrao.get()] if presets_motor.aceita_limite_fps(jogo) else None
 
 def atualizar_niveis_empurrao(event=None):
-    jogo_selecionado = combo_jogo_empurrao.get()
-    if jogo_selecionado in PRESETS_EMPURRAO:
-        dados_jogo = PRESETS_EMPURRAO[jogo_selecionado]
-        lbl_empurrao_alvo.config(text=f"Arquivo Alvo: {dados_jogo['arquivo_alvo']}", fg="#38b6ff")
-        lbl_desc_empurrao.config(text=dados_jogo["descricao_geral"], fg="#e0e0e0")
-        
-        niveis_disponiveis = list(dados_jogo["niveis"].keys())
-        combo_nivel_empurrao.config(values=niveis_disponiveis)
-        if niveis_disponiveis:
-            combo_nivel_empurrao.current(0)
-            atualizar_preview_empurrao()
+    """Trocou o jogo: mostra o arquivo encontrado, o nível ativo e a prévia."""
+    jogo = combo_jogo_empurrao.get()
+    if jogo not in JOGOS_PRESETS:
+        return
+    if presets_motor.aceita_limite_fps(jogo):
+        campo_limite5.pack(fill="x", before=lbl_empurrao_alvo)
+    else:
+        campo_limite5.pack_forget()
+    if not combo_nivel_empurrao.get():
+        combo_nivel_empurrao.set(NIVEIS[1])
+    lbl_resultado_empurrao.config(text="")
+    atualizar_preview_empurrao()
 
 def atualizar_preview_empurrao(event=None):
-    global img_thumbnail_atual, img_zoom_atual
+    """Mostra o que mudaria no arquivo do usuário. Não grava nada."""
+    jogo, nivel = combo_jogo_empurrao.get(), combo_nivel_empurrao.get()
+    if jogo not in JOGOS_PRESETS or nivel not in NIVEIS:
+        return
+    ativo = presets_motor.estado(jogo)
+    btn_reverter.config(state="normal" if ativo else "disabled")
+    lbl_desc_empurrao.config(
+        text=f"{DESCRICAO_NIVEIS[NIVEIS.index(nivel)]} {JOGOS_PRESETS[jogo]['nota']}".strip())
+
+    linhas, total = [], 0
+    try:
+        arquivos = presets_motor.previa(jogo, nivel, _limite_escolhido(jogo))
+    except (OSError, ValueError, presets_motor.ErroPreset) as e:
+        arquivos, linhas = [], [str(e)]
+    for nome, caminho, mudancas in arquivos:
+        linhas += [f"{nome}  ({os.path.dirname(caminho)})", ""]
+        secao_atual = None
+        for secao, opcao, antes, depois in mudancas:
+            if secao and secao != secao_atual:
+                linhas.append(f"[{secao}]")
+                secao_atual = secao
+            linhas.append(f"  {opcao}: {'(não existia)' if antes is None else antes}  →  {depois}")
+        if not mudancas:
+            linhas.append("  Nada a mudar: o arquivo já tem esses valores.")
+        linhas.append("")
+        total += len(mudancas)
+
+    if arquivos:
+        texto = f"Encontrado: {presets_motor.nomes_arquivos(jogo)}. {total} opções mudam neste nível."
+        parecido = presets_motor.nivel_atual(jogo)
+        if parecido:
+            texto += f" Hoje ele está mais parecido com o nível {parecido}."
+        if ativo:
+            texto = f"Ativo: {ativo['nivel']} (desde {ativo['aplicado_em']}). {total} opções mudam no nível escolhido."
+        lbl_empurrao_alvo.config(text=texto, fg="#38b6ff")
+    else:
+        lbl_empurrao_alvo.config(
+            text=f"Não encontrei {presets_motor.nomes_arquivos(jogo)} neste PC. Abra o jogo uma vez ou use "
+                 "LOCALIZAR ARQUIVO.", fg="#ff9800")
+        linhas = linhas or ["O preset é criado a partir do arquivo do seu jogo,", "por isso ele precisa existir."]
+    txt_preview_empurrao.config(state="normal")
+    txt_preview_empurrao.delete("1.0", tk.END)
+    txt_preview_empurrao.insert(tk.END, "\n".join(linhas))
+    txt_preview_empurrao.config(state="disabled")
+
+def localizar_arquivo_empurrao():
+    """O usuário aponta o arquivo quando a busca automática falha. Retorna True se deu certo."""
     jogo = combo_jogo_empurrao.get()
-    nivel = combo_nivel_empurrao.get()
-    
-    if jogo in PRESETS_EMPURRAO and nivel in PRESETS_EMPURRAO[jogo]["niveis"]:
-        dados_nivel = PRESETS_EMPURRAO[jogo]["niveis"][nivel]
-        
-        # 1. Carrega o preview do texto
-        txt_preview_empurrao.config(state="normal")
-        txt_preview_empurrao.delete("1.0", tk.END)
-        if os.path.exists(dados_nivel["arquivo"]):
-            with open(dados_nivel["arquivo"], "r", encoding="utf-8") as f:
-                txt_preview_empurrao.insert(tk.END, f.read())
-        else:
-            txt_preview_empurrao.insert(tk.END, f"⚠️ Arquivo não encontrado no sistema:\n{dados_nivel['arquivo']}")
-        txt_preview_empurrao.config(state="disabled")
-
-        # 2. Carrega a Imagem
-        caminho_img = dados_nivel["img"]
-        if os.path.exists(caminho_img):
-            try:
-                img_original = tk.PhotoImage(file=caminho_img)
-                img_zoom_atual = img_original 
-                img_thumbnail_atual = img_original.subsample(3, 3) 
-                lbl_img_preview.config(image=img_thumbnail_atual, text="", cursor="hand2")
-            except Exception as e:
-                lbl_img_preview.config(image="", text=f"🖼️ Erro na imagem:\n{e}", cursor="arrow")
-                img_zoom_atual = None
-        else:
-            lbl_img_preview.config(image="", text="🖼️ Preview Ausente\n(Adicione preview.png na pasta)", cursor="arrow")
-            img_zoom_atual = None
-
-def abrir_zoom(event):
-    if img_zoom_atual:
-        lbl_zoom_overlay.config(image=img_zoom_atual)
-        lbl_zoom_overlay.place(relx=0.5, rely=0.5, relwidth=1, relheight=1, anchor="center")
-        lbl_zoom_overlay.lift()
+    nomes = [a["nome"] for a in JOGOS_PRESETS[jogo]["arquivos"]]
+    caminho = filedialog.askopenfilename(
+        title=f"Selecione o arquivo {' ou '.join(nomes)} de {jogo}",
+        filetypes=[("Configuração do jogo", " ".join(nomes)), ("Todos os arquivos", "*.*")])
+    if not caminho:
+        return False
+    try:
+        presets_motor.definir_caminho_manual(jogo, caminho)
+    except (OSError, ValueError, presets_motor.ErroPreset) as e:
+        lbl_resultado_empurrao.config(text=str(e), fg="#dc3545")
+        return False
+    atualizar_niveis_empurrao()
+    return True
 
 def aplicar_preset_empurrao():
-    global caminho_arquivo_modificado_atual, pasta_backup_atual
-    jogo = combo_jogo_empurrao.get()
-    nivel = combo_nivel_empurrao.get()
-    
-    if not jogo or not nivel:
-        lbl_resultado_empurrao.config(text="⚠️ Selecione um jogo e um nível!", fg="#ffc107")
+    jogo, nivel = combo_jogo_empurrao.get(), combo_nivel_empurrao.get()
+    if not presets_motor.localizar(jogo) and not localizar_arquivo_empurrao():
         return
+    sucesso, mensagem = presets_motor.aplicar(jogo, nivel, _limite_escolhido(jogo))
+    atualizar_preview_empurrao()
+    lbl_resultado_empurrao.config(text=mensagem, fg=_cor(sucesso))
 
-    dados_jogo = PRESETS_EMPURRAO[jogo]
-    caminho_preset_fisico = dados_jogo["niveis"][nivel]["arquivo"]
-    pasta_backup = dados_jogo["pasta_backup"]
-
-    if not os.path.exists(caminho_preset_fisico):
-        lbl_resultado_empurrao.config(text="🔴 ERRO: Arquivo do patch ausente no sistema!", fg="#dc3545")
-        return
-
-    caminho_original_usuario = None
-    
-    if "caminhos_comuns" in dados_jogo:
-        for caminho_teste in dados_jogo["caminhos_comuns"]:
-            if os.path.exists(caminho_teste):
-                caminho_original_usuario = caminho_teste
-                break
-    
-    if not caminho_original_usuario:
-        extensao = os.path.splitext(dados_jogo["arquivo_alvo"])[1]
-        messagebox.showinfo(
-            "Auto-Detecção Falhou", 
-            f"O sistema não encontrou o arquivo original do jogo automaticamente.\n\nPor favor, localize o arquivo '{dados_jogo['arquivo_alvo']}' manualmente na próxima janela."
-        )
-        caminho_original_usuario = filedialog.askopenfilename(
-            title=f"Selecione o arquivo ({dados_jogo['arquivo_alvo']}) do seu jogo",
-            initialfile=dados_jogo["arquivo_alvo"],
-            filetypes=[(f"Arquivo {extensao}", f"*{extensao}"), ("Todos os Arquivos", "*.*")]
-        )
-
-    if caminho_original_usuario:
-        try:
-            if not os.path.exists(pasta_backup):
-                os.makedirs(pasta_backup)
-
-            caminho_backup = os.path.join(pasta_backup, dados_jogo["arquivo_alvo"] + ".bak")
-            
-            if not os.path.exists(caminho_backup):
-                shutil.copyfile(caminho_original_usuario, caminho_backup)
-            
-            shutil.copyfile(caminho_preset_fisico, caminho_original_usuario)
-            
-            caminho_arquivo_modificado_atual = caminho_original_usuario
-            pasta_backup_atual = pasta_backup
-            btn_reverter.config(state="normal")
-            
-            lbl_resultado_empurrao.config(
-                text=f"🟢 {nivel} APLICADO!\nModificado em: {os.path.basename(os.path.dirname(caminho_original_usuario))}", 
-                fg="#28a745"
-            )
-        except Exception as e:
-            lbl_resultado_empurrao.config(text=f"🔴 ERRO: {e}", fg="#dc3545")
+def _confirmar_reversao(jogo):
+    return messagebox.askyesno(
+        "Restaurar original",
+        f"Devolver a configuração original de {jogo}, como estava antes do primeiro preset?")
 
 def reverter_preset_empurrao():
-    if not caminho_arquivo_modificado_atual or not pasta_backup_atual:
-        lbl_resultado_empurrao.config(text="⚠️ Nenhum arquivo modificado recentemente para reverter.", fg="#ffc107")
-        return
-
-    nome_arquivo = os.path.basename(caminho_arquivo_modificado_atual)
-    caminho_backup = os.path.join(pasta_backup_atual, nome_arquivo + ".bak")
-    
-    if os.path.exists(caminho_backup):
-        if messagebox.askyesno("Reverter Modificação", "Deseja restaurar o arquivo original da pasta de backup?"):
-            try:
-                shutil.copyfile(caminho_backup, caminho_arquivo_modificado_atual)
-                lbl_resultado_empurrao.config(text="🔄 CONFIGURAÇÕES ORIGINAIS RESTAURADAS!", fg="#28a745")
-                btn_reverter.config(state="disabled")
-            except Exception as e:
-                lbl_resultado_empurrao.config(text=f"🔴 ERRO AO REVERTER: {e}", fg="#dc3545")
-    else:
-        lbl_resultado_empurrao.config(text="🔴 ERRO: Arquivo de backup não encontrado.", fg="#dc3545")
+    jogo = combo_jogo_empurrao.get()
+    if _confirmar_reversao(jogo):
+        sucesso, mensagem = presets_motor.reverter(jogo)
+        atualizar_preview_empurrao()
+        lbl_resultado_empurrao.config(text=mensagem, fg=_cor(sucesso))
 
 # --- LÓGICA DA ABA 6 (AGENTE DE IA) ---
 thread_monitor = None
 
 def executar_monitoramento_ia_thread(fps_alvo: float):
-    iniciar_monitoramento_tempo_real(limite_fps=fps_alvo, segundos_consecutivos=10, delay_inicio_jogo=120)
+    def na_tela(texto, cor):
+        root.after(0, _mostrar_status_ia, texto, cor)
+    try:
+        # importado aqui: o LangGraph demora a carregar e, se faltar algo, só esta aba é afetada
+        from monitor import iniciar_monitoramento_tempo_real
+        iniciar_monitoramento_tempo_real(limite_fps=fps_alvo, segundos_consecutivos=10, delay_inicio_jogo=120, na_tela=na_tela)
+    except Exception as e:
+        na_tela(f"O agente parou: {type(e).__name__}: {e}", "#dc3545")
 
 def ativar_agente_ia():
     global thread_monitor
     jogo_selecionado = combo_jogos_ia.get()
-    fps_alvo_str = combo_fps_ia.get()
-    fps_alvo = float(fps_alvo_str) if fps_alvo_str else 30.0
-
-    usar_fsr = var_fsr.get()
-    nitidez_fsr = combo_nitidez_fsr.get()
-
     if not jogo_selecionado:
-        lbl_status_ia.config(text="⚠️ Selecione um jogo para monitorar!", fg="#ffc107")
+        _mostrar_status_ia("Selecione um jogo para monitorar.", "#ff9800")
         return
+    fps_alvo = float(combo_fps_ia.get() or 30)
 
     os.environ["RODALISO_MONITOR_ATIVO"] = "True"
+    os.environ["RODALISO_JOGO_ALVO"] = jogo_selecionado
     os.environ["RODALISO_FPS_ALVO"] = str(fps_alvo)
-    os.environ["USAR_FSR_1"] = str(usar_fsr)
-    os.environ["FSR_SHARPNESS"] = nitidez_fsr
+    os.environ["USAR_FSR_1"] = str(var_fsr.get())
+    os.environ["FSR_SHARPNESS"] = combo_nitidez_fsr.get()
 
-    if thread_monitor is not None and thread_monitor.is_alive():
-        lbl_status_ia.config(text=f"▶️ Agente retomado: Monitorando {jogo_selecionado} a {fps_alvo} FPS", fg="#28a745")
-        return
-
-    lbl_status_ia.config(text=f"🟢 Agente Ativo: Monitorando {jogo_selecionado} a {fps_alvo} FPS em segundo plano", fg="#28a745")
-
-    thread_monitor = threading.Thread(
-        target=executar_monitoramento_ia_thread,
-        args=(fps_alvo,),
-        daemon=True
-    )
-    thread_monitor.start()
+    _mostrar_status_ia(f"Ativo. Aguardando {jogo_selecionado} abrir (meta de {fps_alvo:.0f} FPS).", "#28a745")
+    if thread_monitor is None or not thread_monitor.is_alive():
+        thread_monitor = threading.Thread(target=executar_monitoramento_ia_thread, args=(fps_alvo,), daemon=True)
+        thread_monitor.start()
 
 def pausar_agente_ia():
     if thread_monitor is None or not thread_monitor.is_alive():
-        lbl_status_ia.config(text="ℹ️ O agente ainda não foi ativado.", fg="#aaaaaa")
+        _mostrar_status_ia("O agente ainda não foi ativado.", "#aaaaaa")
         return
     os.environ["RODALISO_MONITOR_ATIVO"] = "False"
-    lbl_status_ia.config(text="⏸️ Agente Pausado: nenhuma medição ou sugestão será feita até você clicar em ATIVAR AGENTE.", fg="#ffc107")
+    _mostrar_status_ia("Pausado: nada será medido ou sugerido até você clicar em ATIVAR AGENTE.", "#ff9800")
 
 def _mostrar_status_ia(texto: str, cor: str):
-    lbl_status_ia.config(text=texto, fg=cor, wraplength=_px(300), justify="left")
+    lbl_status_ia.config(text=texto, fg=cor)
 
 def aplicar_nitidez_ia():
     jogo_selecionado = combo_jogos_ia.get()
     if not jogo_selecionado:
-        _mostrar_status_ia("⚠️ Selecione um jogo para aplicar a nitidez!", "#ffc107")
+        _mostrar_status_ia("Selecione um jogo para aplicar a nitidez.", "#ff9800")
+        return
+    if jogo_selecionado not in JOGOS_NITIDEZ:
+        _mostrar_status_ia(f"O filtro do ReShade não está disponível para {jogo_selecionado}. Use a nitidez da aba "
+                           "Gerador de Quadros.", "#ff9800")
         return
     if localizar_pasta_exe(jogo_selecionado) is None:
         pasta = filedialog.askdirectory(title=f"Selecione a pasta onde fica o executável de {jogo_selecionado}")
@@ -535,6 +864,14 @@ def aplicar_nitidez_ia():
         salvar_pasta_manual(jogo_selecionado, pasta)
     nivel = combo_nitidez_fsr.get()
 
+    if reshade_precisa_instalar(jogo_selecionado) and not INSTALACAO_AUTOMATICA:
+        if messagebox.askyesno(
+                "ReShade necessário",
+                "Este filtro usa o ReShade, um programa gratuito de outro autor, que não está na pasta do jogo.\n\n"
+                "A aba Gerador de Quadros tem nitidez própria e não precisa dele.\n\n"
+                "Abrir o site oficial do ReShade?"):
+            webbrowser.open(URL_SITE_RESHADE)
+        return
     if reshade_precisa_instalar(jogo_selecionado):
         if not messagebox.askyesno(
                 "Instalar ReShade",
@@ -563,49 +900,77 @@ def aplicar_nitidez_ia():
 def remover_nitidez_ia():
     jogo_selecionado = combo_jogos_ia.get()
     if not jogo_selecionado:
-        _mostrar_status_ia("⚠️ Selecione um jogo para remover a nitidez!", "#ffc107")
+        _mostrar_status_ia("Selecione um jogo para remover a nitidez.", "#ff9800")
         return
     sucesso, mensagem = remover_nitidez(jogo_selecionado)
-    _mostrar_status_ia(("🔄 " if sucesso else "ℹ️ ") + mensagem, "#28a745" if sucesso else "#ffc107")
+    _mostrar_status_ia(("🔄 " if sucesso else "ℹ️ ") + mensagem, "#28a745" if sucesso else "#ff9800")
 
 def reverter_agente_ia():
-    jogo_selecionado = combo_jogos_ia.get()
-    if not jogo_selecionado or jogo_selecionado not in PRESETS_EMPURRAO:
-        lbl_status_ia.config(text="⚠️ Selecione um jogo válido para reverter.", fg="#ffc107")
-        return
-        
-    dados_jogo = PRESETS_EMPURRAO[jogo_selecionado]
-    pasta_backup_jogo = os.path.join(BASE_DIR, "Rodaliso_Backups", jogo_selecionado)
-    arquivo_alvo = dados_jogo.get("arquivo_alvo")
-    caminho_backup = os.path.join(pasta_backup_jogo, f"{arquivo_alvo}.bak")
-    
-    if not os.path.exists(caminho_backup):
-        lbl_status_ia.config(text="🔴 Nenhum backup original encontrado na pasta central. A IA ainda não realizou alterações.", fg="#dc3545")
-        return
+    jogo = combo_jogos_ia.get()
+    if not presets_motor.estado(jogo):
+        _mostrar_status_ia(f"O Roda Liso não alterou {jogo}: não há o que reverter.", "#ff9800")
+    elif _confirmar_reversao(jogo):
+        sucesso, mensagem = presets_motor.reverter(jogo)
+        _mostrar_status_ia(mensagem, _cor(sucesso))
+        atualizar_preview_empurrao()
 
-    caminho_original_usuario = None
-    for caminho_teste in dados_jogo.get("caminhos_comuns", []):
-        if os.path.exists(caminho_teste) or os.path.exists(os.path.dirname(caminho_teste)):
-            caminho_original_usuario = caminho_teste
-            break
-                
-    if caminho_original_usuario:
-        titulo = "Restaurar Configuração Original"
-        texto = f"O Agente de IA detectou o backup seguro para {jogo_selecionado}.\nDeseja remover as otimizações dinâmicas e restaurar os arquivos originais?"
-        resposta = ctypes.windll.user32.MessageBoxW(0, texto, titulo, 4 | 32 | 4096)
-        
-        if resposta == 6:
-            try:
-                shutil.copyfile(caminho_backup, caminho_original_usuario)
-                lbl_status_ia.config(text=f"🔄 As configurações originais de {jogo_selecionado} foram restauradas com sucesso!", fg="#28a745")
-            except Exception as e:
-                lbl_status_ia.config(text=f"🔴 ERRO AO REVERTER: {e}", fg="#dc3545")
-    else:
-        lbl_status_ia.config(text="🔴 Não foi possível localizar a pasta de configurações do jogo no sistema operacional.", fg="#dc3545")
+
+def autoteste():
+    """RodaLiso.exe --autoteste: confere se o pacote publicado está completo, sem abrir a janela.
+    Devolve 0 se tudo carregou e grava o detalhe em %LOCALAPPDATA%\\RodaLiso\\autoteste.txt."""
+    from caminhos import CONGELADO, dado, recurso
+
+    def agente():
+        import agent
+        import monitor  # noqa: F401
+        assert type(agent.agente_rodaliso).__name__ != "_SequenciaSimples", "LangGraph ausente"
+
+    def ia():
+        import ia as _ia
+        import ia_local
+        import ia_nuvem
+        assert _ia.modo() and ia_nuvem._dpapi("CryptUnprotectData", ia_nuvem._dpapi("CryptProtectData", b"x")) == b"x"
+        assert not os.path.exists(recurso("api.env")) or not CONGELADO, "o pacote não pode levar chave de API"
+        if os.path.isdir(recurso("ia")):  # é opcional, mas se for junto tem de ir completa
+            assert ia_local.instalada(), "pasta ia incompleta"
+
+    def amd():
+        import amd_energia
+        import paineis  # noqa: F401
+        assert os.path.getsize(recurso("pawnio", "RyzenSMU.bin")) > 10_000
+        amd_energia.verificar()
+
+    def gerador():
+        from gerador_quadros import Gerador
+        quadro = bytes(64 * 64 * 4)
+        assert len(Gerador().interpolar(quadro, quadro, 64, 64, software=True)) == len(quadro)
+
+    def arquivos():
+        faltam = [n for n in ("PresentMon.exe", "LICENCAS_TERCEIROS.txt", "assets/velocimetro.png")
+                  if not os.path.isfile(recurso(n))]
+        assert not faltam, f"faltam {faltam}"
+
+    def otimizador():
+        import otimizador_so  # noqa: F401
+
+    linhas = []
+    for teste in (agente, ia, amd, gerador, arquivos, otimizador):
+        try:
+            teste()
+            linhas.append(f"ok    {teste.__name__}")
+        except Exception as e:
+            linhas.append(f"FALHA {teste.__name__}: {type(e).__name__}: {e}")
+    with open(dado("autoteste.txt"), "w", encoding="utf-8") as f:
+        f.write("\n".join(linhas) + "\n")
+    return int(any(linha.startswith("FALHA") for linha in linhas))
 
 
 # --- UI SETUP ---
 if __name__ == '__main__':
+    if "--autoteste" in sys.argv:
+        sys.exit(autoteste())
+    migrar_dados_antigos()
+    presets_motor.migrar_backup_antigo()
     root = tk.Tk()
     root.title("Roda Liso - Performance Hub")
     # Tamanho inicial nunca maior que a tela; tamanho mínimo pequeno o bastante para encaixar em METADE da tela
@@ -615,9 +980,6 @@ if __name__ == '__main__':
     root.geometry(f"{min(_px(1100), _sw - 40)}x{min(_px(760), _sh - 100)}")
     root.minsize(min(_px(640), _sw // 2), min(_px(520), _sh // 2))
     root.configure(bg="#000000")
-
-    lbl_zoom_overlay = tk.Label(root, bg="#1a1a1a", cursor="X_cursor")
-    lbl_zoom_overlay.bind("<Button-1>", lambda e: lbl_zoom_overlay.place_forget())
 
     style = ttk.Style()
     style.theme_use("clam")
@@ -641,8 +1003,21 @@ if __name__ == '__main__':
     nb = ttk.Notebook(root)
     nb.pack(pady=10, padx=10, expand=True, fill="both")
 
-    # Cabeçalho + botão de modo noturno/claro (o tema é aplicado ao final, depois de criar todas as abas)
-    import tema
+    areas = {}  # aba -> AreaRolavel (o Otimizador de SO já tem rolagem própria)
+
+    def area_da_aba(aba):
+        area = AreaRolavel(aba)
+        area.pack(fill="both", expand=True)
+        areas[str(aba)] = area
+        return area.conteudo
+
+    def rolar_aba(evento):
+        area = areas.get(nb.select())
+        # o popup dos seletores e as caixas de texto têm rolagem própria
+        if area and not isinstance(evento.widget, (str, tk.Text)) and evento.widget.winfo_toplevel() is root:
+            area.rolar(evento)
+
+    root.bind("<MouseWheel>", rolar_aba)
 
     f1 = ttk.Frame(nb)
     f2 = ttk.Frame(nb)
@@ -650,372 +1025,373 @@ if __name__ == '__main__':
     f4 = ttk.Frame(nb)
     f5 = ttk.Frame(nb)
     f6 = ttk.Frame(nb)
-    f7 = ttk.Frame(nb) # Nova aba criada aqui
+    f7 = ttk.Frame(nb)
+    f8 = ttk.Frame(nb)
 
-    nb.add(f1, text="Diagnóstico")
-    nb.add(f2, text="Tutoriais")
-    nb.add(f3, text="Correção de Problemas")
-    nb.add(f4, text="Performance AMD")
     nb.add(f5, text="Empurrãozinho")
+    nb.add(f8, text="Gerador de Quadros")
     nb.add(f6, text="Agente de IA")
-    nb.add(f7, text="Otimizador de SO") # Adicionado ao painel
+    nb.add(f4, text="Performance AMD")
+    nb.add(f1, text="Apps em 2º plano")
+    nb.add(f7, text="Otimizador de SO")
+    nb.add(f3, text="Correção de Problemas")
+    nb.add(f2, text="Tutoriais")
 
-    # ==========================================
-    # --- ABA 1: DIAGNÓSTICO ---
-    # ==========================================
-    # Fontes das abas Diagnóstico e Empurrãozinho: +35% sobre as originais (9 -> 12, 8 -> 11, 10 -> 14)
-    F_TIT = ("Arial", 12, "bold")
-    F_TXT = ("Arial", 12)
-    F_ITA = ("Arial", 12, "italic")
-    F_PEQ = ("Arial", 11, "bold")
-    F_RES = ("Arial", 14, "bold")
-    F_MONO = ("Consolas", 11)
-    F_COMBO = (tema.FONTE, 12)
-
-    def combo_grande(master, **kw):
-        """Combobox com fonte maior (o texto E a lista que abre)."""
-        cb = ttk.Combobox(master, font=F_COMBO, state="readonly", **kw)
-        cb._fonte_lista = F_COMBO
-        return cb
-
-    frame_aba1 = tk.Frame(f1, bg="#000000", padx=15, pady=10)
-    frame_aba1.pack(fill="both", expand=True)
-
-    col_esq1 = tk.Frame(frame_aba1, bg="#000000")
-    col_esq1.pack(side="left", fill="both", expand=True)
-
-    # Bloco com a largura do controle mais largo: as listas e o botão VERIFICAR esticam até a mesma largura
-    bloco1 = tk.Frame(col_esq1, bg="#000000")
-    bloco1.pack(anchor="w")
-
-    tk.Label(bloco1, text="CONFIGURAÇÃO DO SEU PC", font=F_TIT, fg="#aaaaaa", bg="#000000").pack(anchor="w", pady=(0, 5))
-
-    tk.Label(bloco1, text="Processador:", font=F_TXT, fg="#ffffff", bg="#000000").pack(anchor="w")
-    combo_cpu = combo_grande(bloco1, values=list(CPUS.keys()), width=32)
-    combo_cpu.pack(fill="x", pady=(0, 8))
-
-    tk.Label(bloco1, text="Placa de Vídeo:", font=F_TXT, fg="#ffffff", bg="#000000").pack(anchor="w")
-    combo_gpu = combo_grande(bloco1, values=list(GPUS.keys()), width=32)
-    combo_gpu.pack(fill="x", pady=(0, 8))
-
-    tk.Label(bloco1, text="Memória RAM:", font=F_TXT, fg="#ffffff", bg="#000000").pack(anchor="w")
-    combo_ram = combo_grande(bloco1, values=RAMS, width=32)
-    combo_ram.pack(fill="x", pady=(0, 15))
-
-    tk.Label(bloco1, text="JOGO DESEJADO", font=F_TIT, fg="#aaaaaa", bg="#000000").pack(anchor="w", pady=(0, 5))
-    combo_jogos = combo_grande(bloco1, values=list(JOGOS.keys()), width=32)
-    combo_jogos.pack(fill="x", pady=(0, 15))
-    combo_jogos.bind("<<ComboboxSelected>>", atualizar_jogo_selecionado)
-
-    btn_exec = tk.Button(bloco1, text="VERIFICAR COMPATIBILIDADE", bg="#28a745", fg="white", font=F_TIT, command=verificar_compatibilidade, relief="flat", padx=15, pady=8, cursor="hand2")
-    btn_exec.pack(fill="x", pady=5)
-
-    # O resultado fica FORA do bloco: textos longos dele não podem alargar as listas e o botão
-    lbl_resultado = tk.Label(col_esq1, text="", font=F_RES, bg="#000000", justify="left")
-    lbl_resultado.pack(anchor="w", pady=10)
-
-    col_dir1 = tk.Frame(frame_aba1, bg="#121212", highlightbackground="#222222", highlightthickness=1, padx=15, pady=15)
-    col_dir1.pack(side="right", fill="both", expand=True, padx=(15, 0))
-
-    tk.Label(col_dir1, text="VISUALIZAÇÃO DO TÍTULO", font=F_TIT, fg="#aaaaaa", bg="#121212").pack(pady=(0, 10))
-    lbl_imagem_jogo = tk.Label(col_dir1, text="Selecione um jogo ao lado", font=F_ITA, bg="#1a1a1a", fg="#aaaaaa", width=18, height=12)
-    lbl_imagem_jogo.pack(expand=True, fill="both")
+    D_FONTE = tema.FONTE
+    D_CARD_TITULO = (D_FONTE, 13, "bold")
+    D_LABEL = (D_FONTE, 10, "bold")
+    D_CORPO = (D_FONTE, 10)
+    D_PEQUENO = (D_FONTE, 9)
 
     # ==========================================
     # --- ABA 2: TUTORIAIS ---
     # ==========================================
-    frame_aba2 = tk.Frame(f2, bg="#000000", padx=15, pady=10)
-    frame_aba2.pack(fill="both", expand=True)
+    frame_aba2 = area_da_aba(f2)
 
-    col_esq2 = tk.Frame(frame_aba2, bg="#000000")
-    col_esq2.pack(side="left", fill="both", expand=True)
+    _cabecalho_aba(
+        frame_aba2, "Tutoriais",
+        "Guias rápidos para configurar jogos, drivers e recursos do Roda Liso."
+    )
+    corpo2 = tk.Frame(frame_aba2, bg="#000000")
+    corpo2.pack(fill="both", expand=True)
 
-    tk.Label(col_esq2, text="CENTRAL DE CONHECIMENTO", font=("Arial", 9, "bold"), fg="#aaaaaa", bg="#000000").pack(anchor="w", pady=(0, 5))
-
-    tk.Label(col_esq2, text="Selecione o Tópico:", font=("Arial", 9), fg="#ffffff", bg="#000000").pack(anchor="w")
-    combo_tutoriais = ttk.Combobox(col_esq2, values=list(TUTORIAIS.keys()), width=32, state="readonly")
-    combo_tutoriais.pack(anchor="w", pady=(0, 15))
+    painel_esq2 = PainelArredondado(corpo2, raio=14, padding=20)
+    col_esq2 = painel_esq2.conteudo
+    _titulo_card(
+        col_esq2, "Central de conhecimento",
+        "Escolha um assunto para ver um resumo antes de abrir o conteúdo completo."
+    )
+    tk.Label(
+        col_esq2, text="Tópico", font=D_LABEL, fg="#ffffff", bg="#121212"
+    ).pack(anchor="w", pady=(0, _px(6)))
+    combo_tutoriais = ComboModerno(col_esq2, list(TUTORIAIS.keys()), fonte=D_CORPO)
+    combo_tutoriais.pack(fill="x", pady=(0, _px(18)))
     combo_tutoriais.bind("<<ComboboxSelected>>", selecionar_tutorial)
+    _quebrar(tk.Label(
+        col_esq2,
+        text="Os tutoriais são abertos no navegador e não alteram nenhuma configuração automaticamente.",
+        font=D_PEQUENO, fg="#aaaaaa", bg="#121212", justify="left", anchor="w"
+    )).pack(fill="x", anchor="w")
 
-    col_dir2 = tk.Frame(frame_aba2, bg="#121212", highlightbackground="#222222", highlightthickness=1, padx=15, pady=15)
-    col_dir2.pack(side="right", fill="both", expand=True, padx=(15, 0))
-
-    tk.Label(col_dir2, text="DETALHES DO TUTORIAL", font=("Arial", 9, "bold"), fg="#aaaaaa", bg="#121212").pack(pady=(0, 10))
-
-    lbl_tut_titulo = tk.Label(col_dir2, text="Selecione um guia ao lado", font=("Arial", 10, "bold"), bg="#121212", fg="#ffffff", wraplength=_px(220), justify="center")
-    lbl_tut_titulo.pack(pady=(15, 10))
-
-    lbl_tut_desc = tk.Label(col_dir2, text="Escolha uma opção no menu para exibir as instruções e o link correspondente.", font=("Arial", 9, "italic"), fg="#aaaaaa", bg="#121212", wraplength=_px(220), justify="center")
-    lbl_tut_desc.pack(expand=True, pady=10)
-
-    btn_abrir_tut = tk.Button(col_dir2, text="📺 ASSISTIR TUTORIAL", bg="#007bff", fg="white", font=("Arial", 9, "bold"), relief="flat", padx=15, pady=8, cursor="hand2", state="disabled")
-    btn_abrir_tut.pack(pady=10)
+    painel_dir2 = PainelArredondado(corpo2, raio=14, padding=20)
+    _duas_colunas(corpo2, painel_esq2, painel_dir2)
+    col_dir2 = painel_dir2.conteudo
+    _titulo_card(col_dir2, "Detalhes do tutorial", "Uma visão rápida do conteúdo selecionado.")
+    lbl_tut_titulo = tk.Label(
+        col_dir2, text="Selecione um guia ao lado", font=D_CARD_TITULO,
+        bg="#121212", fg="#ffffff", justify="left", anchor="w"
+    )
+    _quebrar(lbl_tut_titulo).pack(fill="x", pady=(_px(18), _px(8)))
+    lbl_tut_desc = tk.Label(
+        col_dir2,
+        text="Escolha uma opção no menu para exibir as instruções e o link correspondente.",
+        font=D_CORPO, fg="#aaaaaa", bg="#121212",
+        justify="left", anchor="nw"
+    )
+    _quebrar(lbl_tut_desc).pack(fill="both", expand=True, pady=(0, _px(18)))
+    btn_abrir_tut = _botao_acao(col_dir2, "ASSISTIR TUTORIAL", state="disabled")
+    btn_abrir_tut.pack(fill="x")
 
     # ==========================================
     # --- ABA 3: CORREÇÃO ---
     # ==========================================
-    frame_aba3 = tk.Frame(f3, bg="#000000", padx=15, pady=10)
-    frame_aba3.pack(fill="both", expand=True)
+    frame_aba3 = area_da_aba(f3)
 
-    col_esq3 = tk.Frame(frame_aba3, bg="#000000")
-    col_esq3.pack(side="left", fill="both", expand=True)
+    _cabecalho_aba(
+        frame_aba3, "Correção de Problemas",
+        "Cria pequenos arquivos de configuração. Se já existir um, ele é guardado antes."
+    )
+    corpo3 = tk.Frame(frame_aba3, bg="#000000")
+    corpo3.pack(fill="both", expand=True)
 
-    tk.Label(col_esq3, text="CORREÇÃO E FIXES DE JOGOS", font=("Arial", 9, "bold"), fg="#aaaaaa", bg="#000000").pack(anchor="w", pady=(0, 5))
-
-    tk.Label(col_esq3, text="Selecione a Correção:", font=("Arial", 9), fg="#ffffff", bg="#000000").pack(anchor="w")
-    combo_fixes = ttk.Combobox(col_esq3, values=list(FIXES.keys()), width=32, state="readonly")
-    combo_fixes.pack(anchor="w", pady=(0, 8))
+    painel_esq3 = PainelArredondado(corpo3, raio=14, padding=20)
+    col_esq3 = painel_esq3.conteudo
+    _titulo_card(
+        col_esq3, "Escolha uma correção",
+        "Confira o arquivo de destino e revise o conteúdo antes de salvar."
+    )
+    tk.Label(col_esq3, text="Correção", font=D_LABEL, fg="#ffffff", bg="#121212").pack(anchor="w", pady=(0, _px(6)))
+    combo_fixes = ComboModerno(col_esq3, list(FIXES.keys()), fonte=D_CORPO)
+    combo_fixes.pack(fill="x", pady=(0, _px(10)))
     combo_fixes.bind("<<ComboboxSelected>>", atualizar_descricao_fix)
 
-    lbl_fix_alvo = tk.Label(col_esq3, text="Arquivo Alvo: -", font=("Arial", 8, "bold"), fg="#38b6ff", bg="#000000")
-    lbl_fix_alvo.pack(anchor="w", pady=(0, 15))
+    lbl_fix_alvo = tk.Label(col_esq3, text="Arquivo alvo: nenhum", font=D_PEQUENO, fg="#38b6ff", bg="#121212")
+    lbl_fix_alvo.pack(anchor="w", pady=(0, _px(18)))
 
-    btn_fix = tk.Button(col_esq3, text="APLICAR CORREÇÃO", bg="#28a745", fg="white", font=("Arial", 9, "bold"), command=aplicar_correcao_arquivo, relief="flat", padx=15, pady=8, cursor="hand2")
-    btn_fix.pack(anchor="w", pady=5)
+    btn_fix = _botao_acao(col_esq3, "APLICAR CORREÇÃO", aplicar_correcao_arquivo)
+    btn_fix.pack(fill="x")
 
-    lbl_resultado_fix = tk.Label(col_esq3, text="", font=("Arial", 9, "bold"), bg="#000000", justify="left")
-    lbl_resultado_fix.pack(anchor="w", pady=10)
+    lbl_resultado_fix = tk.Label(
+        col_esq3, text="", font=D_LABEL, bg="#121212", justify="left",
+        anchor="w"
+    )
+    _quebrar(lbl_resultado_fix).pack(fill="x", anchor="w", pady=(_px(14), 0))
 
-    col_dir3 = tk.Frame(frame_aba3, bg="#121212", highlightbackground="#222222", highlightthickness=1, padx=15, pady=15)
-    col_dir3.pack(side="right", fill="both", expand=True, padx=(15, 0))
-
-    tk.Label(col_dir3, text="DETALHES DA OTIMIZAÇÃO", font=("Arial", 9, "bold"), fg="#aaaaaa", bg="#121212").pack(pady=(0, 10))
-
-    lbl_desc_fix = tk.Label(col_dir3, text="Selecione uma correção para ver a descrição e os parâmetros aplicados.", font=("Arial", 9, "italic"), fg="#aaaaaa", bg="#121212", wraplength=_px(220), justify="left")
-    lbl_desc_fix.pack(anchor="w", pady=(0, 10))
-
-    tk.Label(col_dir3, text="CONTEÚDO DO ARQUIVO:", font=("Arial", 8, "bold"), fg="#aaaaaa", bg="#121212").pack(anchor="w", pady=(5, 2))
-    txt_preview_fix = tk.Text(col_dir3, height=8, width=25, font=("Consolas", 8), bg="#1a1a1a", fg="#e0e0e0", insertbackground="white", relief="solid", bd=1)
+    painel_dir3 = PainelArredondado(corpo3, raio=14, padding=20)
+    _duas_colunas(corpo3, painel_esq3, painel_dir3)
+    col_dir3 = painel_dir3.conteudo
+    _titulo_card(col_dir3, "Detalhes da otimização", "Descrição e prévia do arquivo que será criado.")
+    lbl_desc_fix = tk.Label(
+        col_dir3, text="Selecione uma correção para ver a descrição e os parâmetros aplicados.",
+        font=D_CORPO, fg="#aaaaaa", bg="#121212",
+        justify="left", anchor="w"
+    )
+    _quebrar(lbl_desc_fix).pack(fill="x", anchor="w", pady=(0, _px(14)))
+    tk.Label(col_dir3, text="Conteúdo do arquivo", font=D_LABEL, fg="#ffffff", bg="#121212").pack(anchor="w", pady=(0, _px(6)))
+    txt_preview_fix = tk.Text(
+        col_dir3, height=8, width=25, font=("Consolas", 9), bg="#1a1a1a",
+        fg="#e0e0e0", insertbackground="white", relief="flat", bd=0,
+        padx=_px(12), pady=_px(10), selectbackground="#2f81f7"
+    )
     txt_preview_fix.pack(fill="both", expand=True)
     txt_preview_fix.config(state="disabled")
 
     # ==========================================
     # --- ABA 4: PERFORMANCE AMD ---
     # ==========================================
-    frame_top_amd = tk.Frame(f4, bg="#00a88f", pady=6)
-    frame_top_amd.pack(fill="x")
+    f4_content = area_da_aba(f4)
 
-    lbl_apu_header = tk.Label(frame_top_amd, text="APU: AMD Ryzen Series (Custom Tuning)", font=("Arial", 10, "bold"), fg="white", bg="#00a88f")
-    lbl_apu_header.pack()
-
-    f4_content = tk.Frame(f4, bg="#000000", padx=20, pady=10)
-    f4_content.pack(fill="both", expand=True)
-
-    f_temp = tk.Frame(f4_content, bg="#000000")
-    f_temp.pack(anchor="w", pady=4)
-    tk.Label(f_temp, text="Adaptive Temp Limit: ", font=("Arial", 9, "bold"), fg="#ffffff", bg="#000000").pack(side="left")
-    sp_temp = tk.Spinbox(f_temp, from_=60, to=105, width=5, bg="#1a1a1a", fg="#ffffff", insertbackground="white")
-    sp_temp.delete(0, "end"); sp_temp.insert(0, "98")
-    sp_temp.pack(side="left")
-    tk.Label(f_temp, text=" °C", font=("Arial", 9), fg="#ffffff", bg="#000000").pack(side="left")
-
-    f_tdp = tk.Frame(f4_content, bg="#000000")
-    f_tdp.pack(anchor="w", pady=4)
-    var_tdp_check = tk.BooleanVar(value=True)
-    chk_tdp = tk.Checkbutton(f_tdp, text="Adaptive Max TDP: ", variable=var_tdp_check, font=("Arial", 9, "bold"), bg="#000000", fg="#ffffff", selectcolor="#1a1a1a", activebackground="#000000", activeforeground="#ffffff")
-    chk_tdp.pack(side="left")
-    sp_tdp = tk.Spinbox(f_tdp, from_=10, to=65, width=5, bg="#1a1a1a", fg="#ffffff", insertbackground="white")
-    sp_tdp.delete(0, "end"); sp_tdp.insert(0, "38")
-    sp_tdp.pack(side="left")
-    tk.Label(f_tdp, text=" W", font=("Arial", 9), fg="#ffffff", bg="#000000").pack(side="left")
-
-    f_igpu = tk.Frame(f4_content, bg="#000000")
-    f_igpu.pack(anchor="w", pady=4)
-    tk.Label(f_igpu, text="iGPU Clock Offset: ", font=("Arial", 9, "bold"), fg="#ffffff", bg="#000000").pack(side="left")
-    sp_igpu = tk.Spinbox(f_igpu, from_=0, to=1500, increment=25, width=6, bg="#1a1a1a", fg="#ffffff", insertbackground="white")
-    sp_igpu.delete(0, "end"); sp_igpu.insert(0, "800")
-    sp_igpu.pack(side="left")
-    tk.Label(f_igpu, text=" + MHz", font=("Arial", 9), fg="#ffffff", bg="#000000").pack(side="left")
-
-    lbl_warning = tk.Label(
-        f4_content, text="Aviso: O overclock pode causar instabilidade. Requer privilégios de Administrador e processadores desbloqueados.", 
-        font=("Arial", 8), fg="#ff6b6b", bg="#000000", justify="left", wraplength=_px(480)
+    _cabecalho_aba(
+        f4_content, "Performance AMD",
+        "Aumenta o limite de consumo e o clock da placa de vídeo integrada, com vigilância de temperatura."
     )
-    lbl_warning.pack(pady=10, anchor="w")
+    painel_amd = None
+    try:
+        from paineis import PainelAMD
+        painel_amd = PainelAMD(
+            f4_content, painel_cls=PainelArredondado, combo_cls=ComboModerno, botao=_botao_acao,
+            titulo_card=_titulo_card, px=_px, duas_colunas=_duas_colunas, quebrar=_quebrar)
+        painel_amd.pack(fill="both", expand=True)
+    except Exception as erro_amd:
+        tk.Label(f4_content, text=f"Não foi possível carregar a Performance AMD:\n{erro_amd}", fg="#dc3545",
+                 bg="#000000", font=(tema.FONTE, 10), justify="left").pack(padx=20, pady=20, anchor="w")
 
-    btn_apply_amd = tk.Button(f4_content, text="APLICAR PERFIL AMD", bg="#00a88f", fg="white", font=("Arial", 9, "bold"), command=aplicar_tuning_amd, relief="flat", padx=15, pady=6, cursor="hand2")
-    btn_apply_amd.pack(anchor="w", pady=5)
-
-    lbl_amd_output = tk.Label(f4_content, text="Output: Clique em APLICAR para gerar os argumentos", font=("Consolas", 8), fg="#aaaaaa", bg="#000000", wraplength=_px(480), justify="left")
-    lbl_amd_output.pack(anchor="w", pady=5)
+    # ==========================================
+    # --- ABA 1: APPS EM 2º PLANO ---
+    # ==========================================
+    f1_content = area_da_aba(f1)
+    _cabecalho_aba(
+        f1_content, "Apps em 2º plano",
+        "Libera a memória de apps que continuam abertos depois que você fecha a janela."
+    )
+    try:
+        from paineis import PainelSegundoPlano
+        PainelSegundoPlano(
+            f1_content, painel_cls=PainelArredondado, titulo_card=_titulo_card, px=_px,
+            duas_colunas=_duas_colunas, quebrar=_quebrar).pack(fill="both", expand=True)
+    except Exception as erro_sp:
+        tk.Label(f1_content, text=f"Não foi possível carregar esta aba:\n{erro_sp}", fg="#dc3545",
+                 bg="#000000", font=(tema.FONTE, 10), justify="left").pack(padx=20, pady=20, anchor="w")
 
     # ==========================================
     # --- ABA 5: EMPURRÃOZINHO ---
     # ==========================================
-    frame_aba5 = tk.Frame(f5, bg="#000000", padx=15, pady=10)
-    frame_aba5.pack(fill="both", expand=True)
+    frame_aba5 = area_da_aba(f5)
 
-    col_esq5 = tk.Frame(frame_aba5, bg="#000000")
-    col_esq5.pack(side="left", fill="both", expand=True)
+    _cabecalho_aba(
+        frame_aba5, "Empurrãozinho",
+        "Seis níveis gráficos criados a partir do arquivo do seu próprio jogo, com backup automático."
+    )
+    corpo5 = tk.Frame(frame_aba5, bg="#000000")
+    corpo5.pack(fill="both", expand=True)
 
-    # Bloco com a largura do controle mais largo: as duas listas e a fileira de botões ficam do mesmo tamanho
-    bloco5 = tk.Frame(col_esq5, bg="#000000")
-    bloco5.pack(anchor="w")
+    painel_esq5 = PainelArredondado(corpo5, raio=14, padding=20)
+    col_esq5 = painel_esq5.conteudo
+    bloco5 = tk.Frame(col_esq5, bg="#121212")
+    bloco5.pack(fill="both", expand=True)
+    _titulo_card(bloco5, "Configuração do preset", "Selecione o jogo e a intensidade do ajuste.")
 
-    tk.Label(bloco5, text="PRESETS GRAFICOS ULTRA-BAIXOS", font=F_TIT, fg="#aaaaaa", bg="#000000").pack(anchor="w", pady=(0, 5))
-
-    tk.Label(bloco5, text="Selecione o Jogo:", font=F_TXT, fg="#ffffff", bg="#000000").pack(anchor="w")
-    combo_jogo_empurrao = combo_grande(bloco5, values=list(PRESETS_EMPURRAO.keys()), width=32)
-    combo_jogo_empurrao.pack(fill="x", pady=(0, 8))
+    tk.Label(bloco5, text="Jogo", font=D_LABEL, fg="#ffffff", bg="#121212").pack(anchor="w", pady=(0, _px(6)))
+    combo_jogo_empurrao = ComboModerno(bloco5, list(JOGOS_PRESETS), fonte=D_CORPO)
+    combo_jogo_empurrao.pack(fill="x", pady=(0, _px(12)))
     combo_jogo_empurrao.bind("<<ComboboxSelected>>", atualizar_niveis_empurrao)
 
-    tk.Label(bloco5, text="Selecione o Nível do Patch:", font=F_TXT, fg="#ffffff", bg="#000000").pack(anchor="w")
-    combo_nivel_empurrao = combo_grande(bloco5, width=32)
-    combo_nivel_empurrao.pack(fill="x", pady=(0, 8))
+    tk.Label(bloco5, text="Nível", font=D_LABEL, fg="#ffffff", bg="#121212").pack(anchor="w", pady=(0, _px(6)))
+    combo_nivel_empurrao = ComboModerno(bloco5, NIVEIS, fonte=D_CORPO)
+    combo_nivel_empurrao.pack(fill="x", pady=(0, _px(10)))
     combo_nivel_empurrao.bind("<<ComboboxSelected>>", atualizar_preview_empurrao)
 
-    lbl_empurrao_alvo = tk.Label(bloco5, text="Arquivo Alvo: -", font=F_PEQ, fg="#38b6ff", bg="#000000")
-    lbl_empurrao_alvo.pack(anchor="w", pady=(0, 15))
+    campo_limite5 = tk.Frame(bloco5, bg="#121212")  # só aparece nos jogos em que o limite fica no arquivo
+    tk.Label(campo_limite5, text="Limite de FPS do jogo", font=D_LABEL, fg="#ffffff", bg="#121212").pack(anchor="w", pady=(0, _px(6)))
+    combo_limite_empurrao = ComboModerno(campo_limite5, list(LIMITES_FPS), fonte=D_CORPO)
+    combo_limite_empurrao.set("Não alterar")
+    combo_limite_empurrao.pack(fill="x", pady=(0, _px(10)))
+    combo_limite_empurrao.bind("<<ComboboxSelected>>", atualizar_preview_empurrao)
 
-    frame_botoes = tk.Frame(bloco5, bg="#000000")
+    lbl_empurrao_alvo = tk.Label(bloco5, text="", font=D_PEQUENO, fg="#38b6ff", bg="#121212", anchor="w", justify="left")
+    _quebrar(lbl_empurrao_alvo).pack(fill="x", pady=(0, _px(12)))
+
+    frame_botoes = tk.Frame(bloco5, bg="#121212")
     frame_botoes.pack(fill="x", pady=5)
     frame_botoes.grid_columnconfigure(0, weight=1, uniform="preset")
     frame_botoes.grid_columnconfigure(1, weight=1, uniform="preset")
 
-    btn_empurrao = tk.Button(frame_botoes, text="APLICAR PRESET", bg="#dc3545", fg="white", font=F_TIT, command=aplicar_preset_empurrao, relief="flat", padx=15, pady=8, cursor="hand2")
+    btn_empurrao = _botao_acao(frame_botoes, "APLICAR PRESET", aplicar_preset_empurrao)
     btn_empurrao.grid(row=0, column=0, sticky="ew", padx=(0, 5))
 
-    btn_reverter = tk.Button(frame_botoes, text="🔄 REVERTER", bg="#6c757d", fg="white", font=F_TIT, command=reverter_preset_empurrao, relief="flat", padx=15, pady=8, cursor="hand2", state="disabled")
+    btn_reverter = _botao_acao(frame_botoes, "REVERTER", reverter_preset_empurrao, cor="#4b5563", state="disabled")
     btn_reverter.grid(row=0, column=1, sticky="ew", padx=(5, 0))
+    btn_localizar = _botao_acao(frame_botoes, "LOCALIZAR ARQUIVO", localizar_arquivo_empurrao, cor="#4b5563")
+    btn_localizar.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(10, 0))
 
-    # O resultado fica FORA do bloco: textos longos dele não podem alargar as listas e os botões
-    lbl_resultado_empurrao = tk.Label(col_esq5, text="", font=F_TIT, bg="#000000", justify="left")
-    lbl_resultado_empurrao.pack(anchor="w", pady=10)
+    lbl_resultado_empurrao = tk.Label(
+        bloco5, text="", font=D_LABEL, bg="#121212", justify="left",
+        anchor="w"
+    )
+    _quebrar(lbl_resultado_empurrao).pack(fill="x", anchor="w", pady=(_px(12), 0))
 
-    col_dir5 = tk.Frame(frame_aba5, bg="#121212", highlightbackground="#222222", highlightthickness=1, padx=15, pady=15)
-    col_dir5.pack(side="right", fill="both", expand=True, padx=(15, 0))
+    painel_dir5 = PainelArredondado(corpo5, raio=14, padding=20)
+    _duas_colunas(corpo5, painel_esq5, painel_dir5)
+    col_dir5 = painel_dir5.conteudo
+    _titulo_card(col_dir5, "O que vai mudar", "Só estas opções do seu arquivo. Resolução, idioma e teclas ficam como estão.")
 
-    tk.Label(col_dir5, text="DETALHES DO JOGO", font=F_TIT, fg="#aaaaaa", bg="#121212").pack(pady=(0, 10))
+    lbl_desc_empurrao = tk.Label(
+        col_dir5, text="Selecione um jogo para ver os detalhes.", font=D_CORPO,
+        fg="#aaaaaa", bg="#121212", justify="left", anchor="w"
+    )
+    _quebrar(lbl_desc_empurrao).pack(fill="x", anchor="w", pady=(0, _px(10)))
 
-    lbl_desc_empurrao = tk.Label(col_dir5, text="-", font=F_ITA, fg="#aaaaaa", bg="#121212", wraplength=_px(300), justify="left")
-    lbl_desc_empurrao.pack(anchor="w", pady=(0, 10))
-
-    tk.Label(col_dir5, text="PREVIEW GRÁFICO (Clique para Zoom):", font=F_PEQ, fg="#aaaaaa", bg="#121212").pack(anchor="w", pady=(5, 2))
-    lbl_img_preview = tk.Label(col_dir5, text="Aguardando seleção...", font=F_TXT, bg="#1a1a1a", fg="#888888", width=26, height=8)
-    lbl_img_preview.pack(fill="x", pady=(0, 10))
-    lbl_img_preview.bind("<Button-1>", abrir_zoom)
-
-    tk.Label(col_dir5, text="PREVIEW DO ARQUIVO:", font=F_PEQ, fg="#aaaaaa", bg="#121212").pack(anchor="w", pady=(5, 2))
-    txt_preview_empurrao = tk.Text(col_dir5, height=6, width=25, font=F_MONO, bg="#1a1a1a", fg="#e0e0e0", insertbackground="white", relief="solid", bd=1)
+    txt_preview_empurrao = tk.Text(
+        col_dir5, height=5, width=25, font=("Consolas", 9), bg="#1a1a1a",
+        fg="#e0e0e0", insertbackground="white", relief="flat", bd=0,
+        padx=_px(10), pady=_px(8), selectbackground="#2f81f7"
+    )
     txt_preview_empurrao.pack(fill="both", expand=True)
     txt_preview_empurrao.config(state="disabled")
 
     # ==========================================
+    # --- ABA GERADOR DE QUADROS ---
+    # ==========================================
+    frame_aba8 = area_da_aba(f8)
+    _cabecalho_aba(
+        frame_aba8, "Gerador de Quadros",
+        "Cria quadros intermediários para o jogo parecer mais fluido, sem alterar o jogo."
+    )
+    try:
+        from gerador_quadros import PainelGeradorQuadros
+        PainelGeradorQuadros(
+            frame_aba8, painel_cls=PainelArredondado, combo_cls=ComboModerno, botao=_botao_acao,
+            titulo_card=_titulo_card, px=_px, duas_colunas=_duas_colunas, quebrar=_quebrar
+        ).pack(fill="both", expand=True)
+    except Exception as erro_gerador:
+        tk.Label(frame_aba8, text=f"Não foi possível carregar o Gerador de Quadros:\n{erro_gerador}", fg="#dc3545",
+                 bg="#000000", font=(tema.FONTE, 10), justify="left").pack(padx=20, pady=20, anchor="w")
+
+    # ==========================================
     # --- ABA 6: AGENTE DE IA ---
     # ==========================================
-    frame_aba6 = tk.Frame(f6, bg="#000000", padx=15, pady=10)
-    frame_aba6.pack(fill="both", expand=True)
+    frame_aba6 = area_da_aba(f6)
 
-    col_esq6 = tk.Frame(frame_aba6, bg="#000000")
-    col_esq6.pack(side="left", fill="both", expand=True)
+    _cabecalho_aba(
+        frame_aba6, "Agente de IA",
+        "Mede o FPS do jogo e sugere um preset quando ele fica abaixo da sua meta."
+    )
+    corpo6 = tk.Frame(frame_aba6, bg="#000000")
+    corpo6.pack(fill="both", expand=True)
 
-    # Bloco com a largura do controle mais largo (a fileira ATIVAR/PAUSAR/REVERTER): listas suspensas e botões
-    # de nitidez esticam até a mesma largura, com as bordas esquerda e direita alinhadas.
-    bloco6 = tk.Frame(col_esq6, bg="#000000")
-    bloco6.pack(anchor="w")
+    painel_esq6 = PainelArredondado(corpo6, raio=14, padding=20)
+    col_esq6 = painel_esq6.conteudo
+    bloco6 = tk.Frame(col_esq6, bg="#121212")
+    bloco6.pack(fill="both", expand=True)
+    _titulo_card(bloco6, "Configuração do agente", "Escolha o jogo, a meta e o nível de nitidez.")
 
-    tk.Label(bloco6, text="CONFIGURAÇÃO DO AGENTE INTELIGENTE", font=("Arial", 9, "bold"), fg="#aaaaaa", bg="#000000").pack(anchor="w", pady=(0, 15))
+    campo_jogo6 = tk.Frame(bloco6, bg="#121212")
+    campo_jogo6.pack(fill="x")
+    campo_fps6 = tk.Frame(bloco6, bg="#121212")
+    campo_fps6.pack(fill="x")
+    tk.Label(campo_jogo6, text="Jogo instalado", font=D_LABEL, fg="#ffffff", bg="#121212").pack(anchor="w", pady=(0, _px(6)))
+    combo_jogos_ia = ComboModerno(campo_jogo6, list(JOGOS_PRESETS), fonte=D_CORPO, altura=42)
+    combo_jogos_ia.pack(fill="x", pady=(0, _px(12)))
 
-    tk.Label(bloco6, text="Selecione o Jogo (Instalado):", font=("Arial", 9), fg="#ffffff", bg="#000000").pack(anchor="w")
-    combo_jogos_ia = ttk.Combobox(bloco6, values=list(PRESETS_EMPURRAO.keys()), width=32, state="readonly")
-    combo_jogos_ia.pack(fill="x", pady=(0, 15))
-
-    tk.Label(bloco6, text="Taxa de FPS Desejada (Meta):", font=("Arial", 9), fg="#ffffff", bg="#000000").pack(anchor="w")
-    combo_fps_ia = ttk.Combobox(bloco6, values=["24", "30", "40", "60", "90", "120"], width=32, state="readonly")
+    tk.Label(campo_fps6, text="Meta de FPS", font=D_LABEL, fg="#ffffff", bg="#121212").pack(anchor="w", pady=(0, _px(6)))
+    combo_fps_ia = ComboModerno(campo_fps6, ["24", "30", "40", "60", "90", "120"], fonte=D_CORPO, altura=42)
     combo_fps_ia.set("30")
-    combo_fps_ia.pack(fill="x", pady=(0, 15))
+    combo_fps_ia.pack(fill="x", pady=(0, _px(12)))
 
-    var_fsr = tk.BooleanVar(value=True)
+    var_fsr = tk.BooleanVar(value=False)
     chk_fsr = tk.Checkbutton(
         bloco6, 
-        text="Aplicar filtro de nitidez (Tipo FSR) na próxima vez que o título for reiniciado", 
+        text="Aplicar nitidez (ReShade) junto com o preset sugerido",
         variable=var_fsr, 
-        font=("Arial", 9, "bold"), 
-        bg="#000000", 
+        font=D_LABEL,
+        bg="#121212",
         fg="#38b6ff", 
         selectcolor="#1a1a1a", 
-        activebackground="#000000", 
-        activeforeground="#ffffff",
-        wraplength=_px(300), justify="left", anchor="w"
+        activebackground="#121212",
+        activeforeground="#ffffff", justify="left", anchor="w", bd=0
     )
-    chk_fsr.pack(fill="x", pady=(0, 5))
-    bloco6.bind("<Configure>", lambda e: chk_fsr.configure(wraplength=max(200, e.width - 30)))
+    _quebrar(chk_fsr, margem=_px(34)).pack(fill="x", pady=(0, _px(8)))
 
-    tk.Label(bloco6, text="Nível do filtro de nitidez (estilo FSR):", font=("Arial", 9), fg="#ffffff", bg="#000000").pack(anchor="w")
-    combo_nitidez_fsr = ttk.Combobox(bloco6, values=["Baixa (Suave)", "Média (Padrão)", "Alta (Nítida)", "Máxima (Agressiva)"], width=32, state="readonly")
+    tk.Label(bloco6, text="Nível do filtro de nitidez", font=D_LABEL, fg="#ffffff", bg="#121212").pack(anchor="w", pady=(0, _px(6)))
+    combo_nitidez_fsr = ComboModerno(
+        bloco6, ["Baixa (Suave)", "Média (Padrão)", "Alta (Nítida)", "Máxima (Agressiva)"],
+        fonte=D_CORPO, altura=42
+    )
     combo_nitidez_fsr.set("Média (Padrão)")
-    combo_nitidez_fsr.pack(fill="x", pady=(0, 6))
+    combo_nitidez_fsr.pack(fill="x", pady=(0, _px(8)))
 
-    frame_botoes_nitidez = tk.Frame(bloco6, bg="#000000")
-    frame_botoes_nitidez.pack(fill="x", pady=(0, 20))
+    frame_botoes_nitidez = tk.Frame(bloco6, bg="#121212")
+    frame_botoes_nitidez.pack(fill="x", pady=(0, _px(14)))
     frame_botoes_nitidez.grid_columnconfigure(0, weight=1, uniform="nitidez")
     frame_botoes_nitidez.grid_columnconfigure(1, weight=1, uniform="nitidez")
-    tk.Button(frame_botoes_nitidez, text="APLICAR NITIDEZ", bg="#38b6ff", fg="white", font=("Arial", 9, "bold"), command=aplicar_nitidez_ia, relief="flat", padx=12, pady=5, cursor="hand2").grid(row=0, column=0, sticky="ew", padx=(0, 5))
-    tk.Button(frame_botoes_nitidez, text="REMOVER NITIDEZ", bg="#6c757d", fg="white", font=("Arial", 9, "bold"), command=remover_nitidez_ia, relief="flat", padx=12, pady=5, cursor="hand2").grid(row=0, column=1, sticky="ew", padx=(5, 0))
+    _botao_acao(frame_botoes_nitidez, "APLICAR NITIDEZ", aplicar_nitidez_ia).grid(row=0, column=0, sticky="ew", padx=(0, 5))
+    _botao_acao(frame_botoes_nitidez, "REMOVER NITIDEZ", remover_nitidez_ia, cor="#4b5563").grid(row=0, column=1, sticky="ew", padx=(5, 0))
 
     # O status fica FORA do bloco: textos longos dele não podem alargar as colunas acima
-    lbl_status_ia = tk.Label(col_esq6, text="Status: Aguardando inicialização...", font=("Arial", 9, "bold"), fg="#aaaaaa", bg="#000000", justify="left")
+    lbl_status_ia = tk.Label(
+        bloco6, text="Status: aguardando inicialização", font=D_PEQUENO,
+        fg="#aaaaaa", bg="#121212", justify="left", anchor="w"
+    )
 
-    frame_botoes_ia = tk.Frame(bloco6, bg="#000000")
+    from paineis import SeletorIA
+    SeletorIA(bloco6, combo_cls=ComboModerno, botao=_botao_acao, px=_px, quebrar=_quebrar).pack(
+        fill="x", pady=(0, _px(12)))
+
+    frame_botoes_ia = tk.Frame(bloco6, bg="#121212")
     frame_botoes_ia.pack(fill="x", pady=5)
 
-    btn_ativar_ia = tk.Button(frame_botoes_ia, text="ATIVAR AGENTE", bg="#28a745", fg="white", font=("Arial", 9, "bold"), command=ativar_agente_ia, relief="flat", padx=15, pady=8, cursor="hand2")
+    btn_ativar_ia = _botao_acao(frame_botoes_ia, "ATIVAR AGENTE", ativar_agente_ia)
     btn_ativar_ia.pack(side="left", fill="x", expand=True, padx=(0, 10))
 
-    btn_pausar_ia = tk.Button(frame_botoes_ia, text="PAUSAR", bg="#ff9800", fg="white", font=("Arial", 9, "bold"), command=pausar_agente_ia, relief="flat", padx=15, pady=8, cursor="hand2")
+    btn_pausar_ia = _botao_acao(frame_botoes_ia, "PAUSAR", pausar_agente_ia, cor="#4b5563")
     btn_pausar_ia.pack(side="left", fill="x", expand=True, padx=(0, 10))
 
-    btn_reverter_ia = tk.Button(frame_botoes_ia, text="REVERTER", bg="#dc3545", fg="white", font=("Arial", 9, "bold"), command=reverter_agente_ia, relief="flat", padx=15, pady=8, cursor="hand2")
+    btn_reverter_ia = _botao_acao(frame_botoes_ia, "REVERTER", reverter_agente_ia, cor="#4b5563")
     btn_reverter_ia.pack(side="left", fill="x", expand=True)
+    _quebrar(lbl_status_ia).pack(fill="x", anchor="w", pady=(_px(10), 0))
 
-    lbl_status_ia.pack(anchor="w", pady=15)
-
-    col_dir6 = tk.Frame(frame_aba6, bg="#121212", highlightbackground="#222222", highlightthickness=1, padx=15, pady=15)
-    col_dir6.pack(side="right", fill="both", expand=True, padx=(15, 0))
-
-    tk.Label(col_dir6, text="PAINEL DE INFORMAÇÕES", font=("Arial", 9, "bold"), fg="#aaaaaa", bg="#121212").pack(pady=(0, 10))
+    painel_dir6 = PainelArredondado(corpo6, raio=14, padding=20)
+    _duas_colunas(corpo6, painel_esq6, painel_dir6)
+    col_dir6 = painel_dir6.conteudo
+    _titulo_card(col_dir6, "Como o agente funciona", "Controle, segurança e reversibilidade em primeiro lugar.")
 
     lbl_info_ia = tema.TextoJustificado(
         col_dir6,
-        texto="O Agente Roda Liso atua em conformidade estrita com a segurança dos arquivos.\n\n"
-              "1. O botão PAUSAR suspende as medições e as sugestões. Clique em ATIVAR AGENTE para retomar.\n\n"
-              "2. A IA não aplica rebaixamentos agressivos desnecessários. O motor LangGraph cruza sua meta de FPS com as configurações atuais.\n\n"
-              "3. O filtro de nitidez usa o ReShade (efeito CAS, da família do FSR). Ele precisa estar instalado na pasta do jogo; veja a mensagem ao clicar em APLICAR NITIDEZ.",
-        fonte=("Segoe UI", 9, "italic"), fg="#aaaaaa", bg="#121212"
+        texto="1. Mede o FPS do jogo escolhido com o PresentMon (precisa abrir o Roda Liso como administrador).\n\n"
+              "2. Se ficar 10 segundos abaixo da meta, sugere um nível mais leve que o atual e pergunta antes.\n\n"
+              "3. Só se você clicar em Sim, fecha o jogo, guarda o original, aplica o preset e reabre.\n\n"
+              "A escolha do nível é feita por regras no seu PC. A IA é opcional e só escreve a explicação: "
+              "você escolhe entre a nuvem (leve, usa internet) e a local (sem internet, mas consome mais memória RAM).\n\n"
+              "PAUSAR interrompe medições e sugestões. REVERTER devolve a configuração original.",
+        fonte=(tema.FONTE, 10), fg="#aaaaaa", bg="#121212"
     )
-    lbl_info_ia.pack(fill="x", pady=10)
+    lbl_info_ia.pack(fill="both", expand=True, pady=(_px(8), 0))
 
     # ==========================================
     # --- ABA 7: OTIMIZADOR DE SO (painel embutido, reversível) ---
     # ==========================================
+    frame_aba7 = tk.Frame(f7, bg="#000000", padx=_px(26), pady=_px(22))
+    frame_aba7.pack(fill="both", expand=True)
+    _cabecalho_aba(
+        frame_aba7, "Otimizador de SO",
+        "Ajustes reversíveis do Windows, organizados por impacto e nível de risco."
+    )
     try:
         from otimizador_so import PainelOtimizadorSO
-        PainelOtimizadorSO(f7).pack(fill="both", expand=True, padx=10, pady=10)
+        PainelOtimizadorSO(frame_aba7, painel_cls=PainelArredondado).pack(fill="both", expand=True)
     except Exception as erro_so:
-        tk.Label(f7, text=f"Não foi possível carregar o Otimizador de SO:\n{erro_so}", fg="#dc3545",
+        tk.Label(frame_aba7, text=f"Não foi possível carregar o Otimizador de SO:\n{erro_so}", fg="#dc3545",
                  bg="#000000", font=("Arial", 10), justify="left").pack(padx=20, pady=20, anchor="w")
-
-    # --- EXECUTA A DETECÇÃO AUTOMÁTICA AO INICIAR ---
-    cpu_autodetect, gpu_autodetect, ram_autodetect = auto_detectar_hardware()
-
-    if cpu_autodetect:
-        combo_cpu.set(cpu_autodetect)
-    elif CPUS:
-        combo_cpu.current(0)
-
-    if gpu_autodetect:
-        combo_gpu.set(gpu_autodetect)
-    elif GPUS:
-        combo_gpu.current(0)
-
-    if ram_autodetect and ram_autodetect in RAMS:
-        combo_ram.set(ram_autodetect)
-    else:
-        combo_ram.set("8 GB")
-
-    if JOGOS:
-        combo_jogos.current(0)
-        atualizar_jogo_selecionado()
 
     if TUTORIAIS:
         combo_tutoriais.current(0)
@@ -1025,15 +1401,17 @@ if __name__ == '__main__':
         combo_fixes.current(0)
         atualizar_descricao_fix()
 
-    if PRESETS_EMPURRAO:
+    if JOGOS_PRESETS:
         combo_jogo_empurrao.current(0)
         atualizar_niveis_empurrao()
         combo_jogos_ia.current(0)
 
     # tema salvo (noturno por padrão) + barra de abas em largura total, com um ícone depois do nome de cada aba
     ICONES_ABAS = {
-        "Diagnóstico": "🩺", "Tutoriais": "📖", "Correção de Problemas": "🔧", "Performance AMD": "⚡",
-        "Empurrãozinho": "🚀", "Agente de IA": "🤖", "Otimizador de SO": "⚙️",
+        "Apps em 2º plano": "🧹", "Tutoriais": "📖", "Correção de Problemas": "🔧", "Performance AMD": "⚡",
+        "Empurrãozinho": "🚀", "Gerador de Quadros": "🎞️", "Agente de IA": "🤖", "Otimizador de SO": "⚙️",
     }
     tema.instalar(root, antes_de=nb, icones_abas=ICONES_ABAS)
     root.mainloop()
+    if painel_amd:
+        painel_amd.controle.desativar()  # fechou a janela: devolve os limites do processador

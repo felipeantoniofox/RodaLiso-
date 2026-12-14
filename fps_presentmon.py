@@ -15,9 +15,10 @@ import ctypes
 import os
 import subprocess
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-PRESENTMON_PATH = os.path.join(BASE_DIR, "PresentMon.exe")
-CSV_TEMP = os.path.join(BASE_DIR, "temp_fps.csv")
+from caminhos import dado, recurso
+
+PRESENTMON_PATH = recurso("PresentMon.exe")
+CSV_TEMP = dado("temp_fps.csv")  # a pasta do programa pode ser somente leitura
 SESSION_NAME = "RodaLiso"
 
 # Colunas com o tempo entre dois frames, em milissegundos.
@@ -103,7 +104,7 @@ def medir_fps_presentmon(exe_jogo: str, duracao_segundos: int = 2, debug: bool =
     try:
         resultado = subprocess.run(
             cmd,
-            capture_output=True,
+            stdin=subprocess.DEVNULL, capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",

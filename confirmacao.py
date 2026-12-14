@@ -1,16 +1,20 @@
 import ctypes
 
-def abrir_janela_confirmacao(nome_jogo: str, nivel_sugerido: str, gap_desempenho: float, mensagem_ia: str) -> bool:
-    titulo = "Roda Liso - Otimização Necessária"
+_SIM_NAO, _PERGUNTA, _INFORMACAO, _SEMPRE_NO_TOPO = 4, 32, 64, 4096
+
+
+def abrir_janela_confirmacao(nome_jogo: str, nivel_sugerido: str, gap_desempenho: float, explicacao: str) -> bool:
+    """Pergunta antes de qualquer alteração. True somente se o usuário clicar em Sim."""
     texto = (
-        f"O jogo {nome_jogo} está com déficit de {gap_desempenho:.1f}% no desempenho.\n\n"
-        f"Recomendação da IA:\n{mensagem_ia}\n\n"
-        f"Deseja aplicar o {nivel_sugerido} agora?\n\n"
-        f"ATENÇÃO: o jogo será FECHADO e reaberto automaticamente. Salve seu progresso antes de clicar em Sim."
+        f"{nome_jogo} está {gap_desempenho:.0f}% abaixo da sua meta de FPS.\n\n"
+        f"{explicacao}\n\n"
+        f"Aplicar {nivel_sugerido} agora?\n\n"
+        "ATENÇÃO: o jogo será FECHADO e reaberto. Salve seu progresso antes de clicar em Sim.\n"
+        "O arquivo original fica no backup e pode ser restaurado em REVERTER."
     )
-    
-    # 4 = Botões Sim/Não | 32 = Ícone de Interrogação | 4096 = Força a janela a ficar no topo
-    resposta = ctypes.windll.user32.MessageBoxW(0, texto, titulo, 4 | 32 | 4096)
-    
-    # Retorna True se o usuário clicou em "Sim" (código 6 do Windows)
-    return resposta == 6
+    return ctypes.windll.user32.MessageBoxW(
+        0, texto, "Roda Liso - Sugestão de desempenho", _SIM_NAO | _PERGUNTA | _SEMPRE_NO_TOPO) == 6
+
+
+def avisar(texto: str):
+    ctypes.windll.user32.MessageBoxW(0, texto, "Roda Liso", _INFORMACAO | _SEMPRE_NO_TOPO)

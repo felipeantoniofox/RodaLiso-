@@ -24,7 +24,6 @@ import os
 import re
 import shutil
 import struct
-import tempfile
 import urllib.request
 import zipfile
 
@@ -35,8 +34,9 @@ try:
 except ImportError:
     winreg = None
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-ARQUIVO_ESTADO = os.path.join(BASE_DIR, "rodaliso_nitidez.json")
+from caminhos import CONGELADO, dado, gravar_atomico
+
+ARQUIVO_ESTADO = dado("rodaliso_nitidez.json")
 NOME_PRESET = "RodaLiso_Nitidez.ini"
 
 # Efeito do ReShade usado como filtro (AMD FidelityFX CAS: vem na coleção padrão de shaders do ReShade).
@@ -47,7 +47,7 @@ TECNICA = "RodaLiso_CAS"
 PARAM_NITIDEZ = "Sharpening"
 PARAM_CONTRASTE = "Contrast"         # o efeito próprio não tem contraste: é ignorado automaticamente
 
-PASTA_SHADERS_LOCAL = os.path.join(BASE_DIR, "shaders")  # cópia editável do efeito, ao lado do programa
+PASTA_SHADERS_LOCAL = os.path.dirname(dado("shaders", "x"))  # cópia editável do efeito, na pasta de dados do usuário
 
 # Efeito do ReShade: nitidez adaptativa ao contraste, mesmo algoritmo do AMD FidelityFX CAS (licença MIT, AMD).
 SHADER_CAS = r"""// RodaLiso_CAS.fx - nitidez adaptativa ao contraste (algoritmo AMD FidelityFX CAS, licença MIT).
@@ -130,6 +130,9 @@ DLLS_RESHADE = ("dxgi.dll", "d3d9.dll", "d3d10.dll", "d3d11.dll", "d3d12.dll", "
 
 # Instalação automática: de onde baixar e qual DLL usar em cada API gráfica.
 URL_SITE_RESHADE = "https://reshade.me"
+# O autor do ReShade pede para não repassar os arquivos dele e sim indicar o site. Na versão publicada o Roda Liso
+# abre o site oficial; o download automático (com a sua permissão) fica só para quem roda pelo código-fonte.
+INSTALACAO_AUTOMATICA = not CONGELADO
 URL_INSTALADOR_PADRAO = "https://reshade.me/downloads/ReShade_Setup_6.8.0.exe"  # usado se o site mudar de layout
 DLL_POR_API = {"dxgi": "dxgi.dll", "d3d9": "d3d9.dll", "opengl": "opengl32.dll"}
 
@@ -159,8 +162,7 @@ def _ler_estado() -> dict:
 
 
 def _gravar_estado(estado: dict):
-    with open(ARQUIVO_ESTADO, "w", encoding="utf-8") as f:
-        json.dump(estado, f, ensure_ascii=False, indent=2)
+    gravar_atomico(ARQUIVO_ESTADO, json.dumps(estado, ensure_ascii=False, indent=2).encode("utf-8"))
 
 
 def salvar_pasta_manual(jogo: str, pasta: str):
@@ -205,7 +207,8 @@ def _bibliotecas_steam():
     return bibliotecas
 
 
-def _pasta_instalacao_steam(appids):
+def pasta_instalacao_steam(appids):
+    """Pasta de instalação do primeiro appid encontrado nas bibliotecas da Steam, ou None."""
     for lib in _bibliotecas_steam():
         for appid in appids:
             acf = os.path.join(lib, "steamapps", f"appmanifest_{appid}.acf")
@@ -260,7 +263,7 @@ def localizar_pasta_exe(jogo: str):
     salva = _ler_estado()["pastas"].get(jogo)
     if salva and os.path.isdir(salva):
         return salva
-    instalacao = _pasta_instalacao_steam(info["appids"])
+    instalacao = pasta_instalacao_steam(info["appids"])
     return _achar_pasta_do_exe(instalacao, info["exe"]) if instalacao else None
 
 
@@ -392,7 +395,7 @@ def _trocar_preset_path(texto: str, novo: str):
 
 def _conteudo_preset(intensidade: float, param_nitidez=PARAM_NITIDEZ, param_contraste=PARAM_CONTRASTE) -> str:
     tecnica = f"{TECNICA}@{EFEITO_ARQUIVO}"
-    linhas = [f"PreprocessorDefinitions=", f"Techniques={tecnica}", f"TechniqueSorting={tecnica}",
+    linhas = ["PreprocessorDefinitions=", f"Techniques={tecnica}", f"TechniqueSorting={tecnica}",
               f"[{EFEITO_ARQUIVO}]"]
     if param_contraste:
         linhas.append(f"{param_contraste}=0.000000")
@@ -539,7 +542,7 @@ def aplicar_nitidez(jogo: str, nivel: str = "Média (Padrão)", pasta_exe=None):
     """Liga o filtro de nitidez no `nivel` escolhido. Retorna (sucesso, mensagem)."""
     info = JOGOS.get(jogo)
     if not info:
-        return False, f"Filtro de nitidez ainda não disponível para '{jogo}'."
+        return False, f"O filtro do ReShade não está disponível para {jogo}. Use a nitidez do Gerador de Quadros."
     if info.get("bloqueado"):
         return False, info["bloqueado"]
     if nivel not in NIVEIS_NITIDEZ:

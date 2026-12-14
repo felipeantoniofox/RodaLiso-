@@ -6,17 +6,22 @@ import psutil
 from agent import agente_rodaliso
 from fps_presentmon import medir_fps_presentmon, rodando_como_admin
 from otimizador_recursos import verificar_recursos
+from presets_jogos import JOGOS
 
-PROCESSOS_JOGOS = {
-    "witcher3.exe": "The Witcher 3 2015",
-    "cyberpunk2077.exe": "Cyberpunk 2077",
-    "cs2.exe": "CS 2",
-    "gta5.exe": "GTA V",
-    "rdr2.exe": "Red Dead Redemption 2"
-}
+PROCESSOS_JOGOS = {processo: jogo for jogo, dados in JOGOS.items() for processo in dados["processos"]}
+ESPERA_APLICADO_S = 120    # depois de aplicar um preset
+ESPERA_RECUSADO_S = 900    # depois de um "Não": insistir a cada 2 minutos atrapalharia o jogo
 
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _avisou_gpu = False
+_na_tela = None            # função da interface que recebe (texto, cor)
+
+
+def _informar(texto: str, cor: str = "#aaaaaa"):
+    """Mostra no terminal e, se houver, na aba do agente (o programa publicado não tem terminal)."""
+    print(f"[RODALISO] {texto}")
+    if _na_tela:
+        _na_tela(texto, cor)
 
 
 def agente_pausado() -> bool:
@@ -35,21 +40,23 @@ def _fps_alvo_atual(padrao: float) -> float:
 
 def _dormir(segundos: float) -> bool:
     """Dorme em fatias de 1 s para o PAUSAR funcionar mesmo durante esperas longas.
-    Retorna False se o agente foi pausado no meio da espera."""
+    Retorna False se o agente foi pausado (ou o jogo escolhido mudou) no meio da espera."""
     fim = time.monotonic() + segundos
+    alvo = os.environ.get("RODALISO_JOGO_ALVO")
     while time.monotonic() < fim:
-        if agente_pausado():
+        if agente_pausado() or os.environ.get("RODALISO_JOGO_ALVO") != alvo:  # trocou de jogo na interface
             return False
         time.sleep(max(0.0, min(1.0, fim - time.monotonic())))
     return True
 
 
 def detectar_jogo_ativo():
-    """Varre os processos do Windows e retorna o nome do jogo e seu executável se estiver rodando."""
+    """Procura o jogo escolhido na interface (ou qualquer um da lista, no terminal): (jogo, executável)."""
+    escolhido = os.environ.get("RODALISO_JOGO_ALVO", "")
     for proc in psutil.process_iter(['name']):
         try:
             nome_proc = (proc.info['name'] or "").lower()  # 'name' pode vir None (acesso negado)
-            if nome_proc in PROCESSOS_JOGOS:
+            if nome_proc in PROCESSOS_JOGOS and escolhido in ("", PROCESSOS_JOGOS[nome_proc]):
                 return PROCESSOS_JOGOS[nome_proc], nome_proc
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             pass
@@ -62,7 +69,7 @@ def _gpu_nvidia():
         ["nvidia-smi",
          "--query-gpu=utilization.gpu,memory.used,memory.total",
          "--format=csv,noheader,nounits"],
-        capture_output=True, text=True, timeout=3, creationflags=_NO_WINDOW
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=3, creationflags=_NO_WINDOW
     ).stdout.strip().splitlines()[0]
     gpu, usada, total = [float(x) for x in saida.split(",")]
     return round(gpu, 1), round((usada / total) * 100, 1)
@@ -83,7 +90,7 @@ def _gpu_windows_generico():
     )
     saida = subprocess.run(
         ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
-        capture_output=True, text=True, timeout=8, creationflags=_NO_WINDOW
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=8, creationflags=_NO_WINDOW
     ).stdout.strip()
     gpu = float(saida.replace(",", ".")) if saida else 0.0
     return round(min(gpu, 100.0), 1), None
@@ -106,7 +113,9 @@ def obter_telemetria_gpu_vram():
         return None, None
 
 
-def iniciar_monitoramento_tempo_real(limite_fps=30.0, segundos_consecutivos=10, delay_inicio_jogo=120):
+def iniciar_monitoramento_tempo_real(limite_fps=30.0, segundos_consecutivos=10, delay_inicio_jogo=120, na_tela=None):
+    global _na_tela
+    _na_tela = na_tela
     print("[RODALISO] Monitoramento de Hardware em Tempo Real (via PresentMon ETW) Ativado...")
     print(f"[CONFIG] Alvo: {limite_fps} FPS | Tolerância: {segundos_consecutivos}s | Aquecimento: {delay_inicio_jogo}s")
 
@@ -117,6 +126,7 @@ def iniciar_monitoramento_tempo_real(limite_fps=30.0, segundos_consecutivos=10, 
     jogo_anterior = None
     inicio_abaixo_limite = None  # instante (time.monotonic) em que o FPS caiu abaixo do alvo
     avisou_pausa = False
+    falhas_seguidas = 0
 
     psutil.cpu_percent(interval=None)  # "aquece" o contador de CPU (a 1ª chamada sempre retorna 0.0)
 
@@ -139,8 +149,7 @@ def iniciar_monitoramento_tempo_real(limite_fps=30.0, segundos_consecutivos=10, 
         if jogo_atual:
             # Se o jogo acabou de ser iniciado no Windows, aguarda o tempo de aquecimento (2 min)
             if jogo_atual != jogo_anterior:
-                print(f"\n🎮 [JOGO DETECTADO] '{jogo_atual}' em execução!")
-                print(f"⏳ Aguardando {delay_inicio_jogo}s de aquecimento (menus e telas de carregamento)...")
+                _informar(f"{jogo_atual} detectado. Começo a medir em {delay_inicio_jogo} s, depois dos menus.", "#38b6ff")
                 if not _dormir(delay_inicio_jogo):  # pausado durante o aquecimento
                     continue
                 jogo_anterior = jogo_atual
@@ -156,9 +165,19 @@ def iniciar_monitoramento_tempo_real(limite_fps=30.0, segundos_consecutivos=10, 
             # Falha de leitura NÃO é "FPS baixo": ignora esta rodada e tenta de novo
             if fps_atual is None:
                 inicio_abaixo_limite = None
+                falhas_seguidas += 1
+                if falhas_seguidas == 3:
+                    _informar("Não consegui medir o FPS. " + (
+                        "O jogo está minimizado ou carregando?" if rodando_como_admin() else
+                        "Abra o Roda Liso como administrador: o Windows exige isso para medir outro programa."),
+                        "#ff9800")
                 time.sleep(1)
                 continue
 
+            falhas_seguidas = 0
+            if _na_tela:
+                _na_tela(f"{jogo_atual}: {fps_atual:.0f} FPS (meta {limite_fps:.0f})",
+                         "#28a745" if fps_atual >= limite_fps else "#ff9800")
             print(f"[{jogo_atual}] FPS Real: {fps_atual} | CPU: {cpu_usage}% | GPU: {gpu_usage}% | "
                   f"RAM: {ram_usage}% | VRAM: {vram_usage}%")
 
@@ -168,7 +187,7 @@ def iniciar_monitoramento_tempo_real(limite_fps=30.0, segundos_consecutivos=10, 
             except Exception as e:
                 msg_recursos = f"Erro no otimizador de recursos: {e}"
             if msg_recursos:
-                print(f"[RODALISO] {msg_recursos}")
+                _informar(msg_recursos)
                 inicio_abaixo_limite = None  # a janela bloqueia o loop: recomeça a contagem de FPS
 
             if fps_atual < limite_fps:
@@ -190,22 +209,25 @@ def iniciar_monitoramento_tempo_real(limite_fps=30.0, segundos_consecutivos=10, 
                         "vram_usage": vram_usage
                     }
 
+                    aplicado = False
                     try:
                         estado = agente_rodaliso.invoke({"telemetria": telemetria})
-                        print(f"[RODALISO] Resultado: {estado.get('status_final') or 'Sugestão recusada pelo usuário (nada foi alterado).'}")
+                        aplicado = bool(estado.get("aplicado"))
+                        _informar(estado.get("status_final") or "Nada foi alterado.", "#28a745" if aplicado else "#aaaaaa")
                     except Exception as e:
-                        print(f"❌ Erro ao invocar agente: {e}")
+                        _informar(f"O agente falhou e nada foi alterado: {e}", "#dc3545")
 
-                    # Pausa pós-otimização para evitar acionamentos em loop (o PAUSAR também interrompe esta espera)
-                    print("[RODALISO] Pausa de 120s de cooldown pós-otimização...")
-                    _dormir(120)
+                    # Espera para não repetir a janela em sequência (o PAUSAR também interrompe)
+                    _dormir(ESPERA_APLICADO_S if aplicado else ESPERA_RECUSADO_S)
                     inicio_abaixo_limite = None
             else:
                 inicio_abaixo_limite = None
         else:
+            if jogo_anterior:
+                _informar(f"{jogo_anterior} foi fechado. Aguardando ele abrir de novo.")
             jogo_anterior = None
             inicio_abaixo_limite = None
-            print("[RODALISO] Aguardando um jogo compatível ser iniciado no Windows...", end="\r")
+            falhas_seguidas = 0
             time.sleep(3)
 
 

@@ -1,0 +1,5 @@
+# Necessário
+psutil==7.2.2
+
+# Agente: sem ele o programa usa as mesmas regras em uma sequência simples
+langgraph==1.2.15

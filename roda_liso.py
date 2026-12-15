@@ -1027,9 +1027,11 @@ if __name__ == '__main__':
     f6 = ttk.Frame(nb)
     f7 = ttk.Frame(nb)
     f8 = ttk.Frame(nb)
+    f9 = ttk.Frame(nb)
 
     nb.add(f5, text="Empurrãozinho")
     nb.add(f8, text="Gerador de Quadros")
+    nb.add(f9, text="Filtros de Imagem")
     nb.add(f6, text="Agente de IA")
     nb.add(f4, text="Performance AMD")
     nb.add(f1, text="Apps em 2º plano")
@@ -1267,15 +1269,35 @@ if __name__ == '__main__':
         frame_aba8, "Gerador de Quadros",
         "Cria quadros intermediários para o jogo parecer mais fluido, sem alterar o jogo."
     )
+    painel_gerador = None
     try:
         from gerador_quadros import PainelGeradorQuadros
-        PainelGeradorQuadros(
+        painel_gerador = PainelGeradorQuadros(
             frame_aba8, painel_cls=PainelArredondado, combo_cls=ComboModerno, botao=_botao_acao,
             titulo_card=_titulo_card, px=_px, duas_colunas=_duas_colunas, quebrar=_quebrar
-        ).pack(fill="both", expand=True)
+        )
+        painel_gerador.pack(fill="both", expand=True)
     except Exception as erro_gerador:
         tk.Label(frame_aba8, text=f"Não foi possível carregar o Gerador de Quadros:\n{erro_gerador}", fg="#dc3545",
                  bg="#000000", font=(tema.FONTE, 10), justify="left").pack(padx=20, pady=20, anchor="w")
+
+    # ==========================================
+    # --- ABA FILTROS DE IMAGEM ---
+    # ==========================================
+    frame_aba9 = area_da_aba(f9)
+    _cabecalho_aba(
+        frame_aba9, "Filtros de Imagem",
+        "Nitidez e ampliação com AMD FSR 1 ou NVIDIA NIS, a qualquer momento, sem preset e sem gerar quadros."
+    )
+    if painel_gerador:
+        from gerador_quadros import PainelFiltros
+        PainelFiltros(
+            frame_aba9, painel_gerador, painel_cls=PainelArredondado, combo_cls=ComboModerno, botao=_botao_acao,
+            titulo_card=_titulo_card, px=_px, duas_colunas=_duas_colunas, quebrar=_quebrar
+        ).pack(fill="both", expand=True)
+    else:
+        tk.Label(frame_aba9, text="Os filtros usam o motor do Gerador de Quadros, que não carregou neste computador.",
+                 fg="#dc3545", bg="#000000", font=(tema.FONTE, 10), justify="left").pack(padx=20, pady=20, anchor="w")
 
     # ==========================================
     # --- ABA 6: AGENTE DE IA ---
@@ -1409,7 +1431,7 @@ if __name__ == '__main__':
     # tema salvo (noturno por padrão) + barra de abas em largura total, com um ícone depois do nome de cada aba
     ICONES_ABAS = {
         "Apps em 2º plano": "🧹", "Tutoriais": "📖", "Correção de Problemas": "🔧", "Performance AMD": "⚡",
-        "Empurrãozinho": "🚀", "Gerador de Quadros": "🎞️", "Agente de IA": "🤖", "Otimizador de SO": "⚙️",
+        "Empurrãozinho": "🚀", "Gerador de Quadros": "🎞️", "Filtros de Imagem": "✨", "Agente de IA": "🤖", "Otimizador de SO": "⚙️",
     }
     tema.instalar(root, antes_de=nb, icones_abas=ICONES_ABAS)
     root.mainloop()

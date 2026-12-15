@@ -12,6 +12,8 @@ RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIXAS = (
     ("PresentMon (Intel) - medição de FPS", "PresentMon.txt"),
     ("AMD FidelityFX CAS - algoritmo do filtro de nitidez", "FidelityFX-CAS.txt"),
+    ("AMD FidelityFX Super Resolution 1.0 - ampliação e nitidez do Gerador de Quadros", "FidelityFX-FSR1.txt"),
+    ("NVIDIA Image Scaling 1.0.3 - ampliação e nitidez do Gerador de Quadros", "NVIDIA-ImageScaling.txt"),
     ("WinUtil (CT Tech Group) - base dos ajustes do Otimizador de SO", "WinUtil.txt"),
 )
 

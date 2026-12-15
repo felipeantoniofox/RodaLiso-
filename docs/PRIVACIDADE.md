@@ -22,7 +22,7 @@ Em `%LOCALAPPDATA%\RodaLiso`:
 
 Para apagar tudo, reverta os presets e ajustes que quiser desfazer e depois exclua essa pasta.
 
-O Gerador de Quadros captura a imagem da janela do jogo que você escolher. A imagem é processada na placa de vídeo, não é gravada em disco e não sai do computador.
+O Gerador de Quadros captura a imagem da janela do jogo que você escolher. A imagem é processada na placa de vídeo, não sai do computador. Ela só é gravada em disco se você apertar Ctrl+Alt+G: alguns segundos de imagens da janela do jogo vão para `%LOCALAPPDATA%\RodaLiso\gravacoes`, e você pode apagá-las quando quiser.
 
 Se você usar a trava de FPS, o programa escreve o limite no perfil do jogo dentro do RivaTuner (programa de outra empresa, instalado por você) e devolve o valor anterior ao desligar.
 
@@ -33,7 +33,7 @@ Se você usar a trava de FPS, o programa escreve o limite no perfil do jogo dent
 - *IA local:* roda no seu computador. Nada é enviado.
 - *IA na nuvem:* só funciona se você escolher essa opção, aceitar o aviso e cadastrar a sua chave. A cada sugestão, o programa envia à Groq, Inc. (Estados Unidos) a sua chave e um texto com o nome do jogo, o FPS, a meta, o uso da placa de vídeo e os níveis atual e sugerido. Como em qualquer conexão, a Groq também vê o seu endereço IP. Nenhum arquivo, nome ou e-mail é enviado. O tratamento segue a [política da Groq](https://groq.com/privacy-policy). Para parar, escolha outra opção ou clique em **Apagar chave**.
 
-**Teclado.** O atalho do Gerador de Quadros é registrado no Windows, que avisa o programa só quando a combinação escolhida é pressionada. As outras teclas não são lidas.
+**Teclado.** O atalho do Gerador de Quadros é registrado no Windows. Como há jogos em que esse aviso não chega, o programa também pergunta ao Windows, algumas vezes por segundo, se as teclas do atalho escolhido estão apertadas. Só essas teclas são consultadas: o que você digita não é lido nem guardado.
 
 **Links.** Tutoriais e os sites da Groq, do ReShade, do PawnIO e do RivaTuner abrem no seu navegador, e cada site segue a própria política.
 

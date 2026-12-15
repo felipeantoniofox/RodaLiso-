@@ -102,6 +102,60 @@ def test_entradas_invalidas():
     GERADOR.parar()  # parar sem ter iniciado não pode travar
 
 
+# ------------------------------------------------------------------ ampliação e nitidez
+def _listras(largura, altura):
+    """Bordas retas e inclinadas sobre um degradê: onde um filtro de ampliação/nitidez faz diferença."""
+    saida = bytearray()
+    for y in range(altura):
+        for x in range(largura):
+            v = (170 if (x + y // 2) // 7 % 2 else 80) + x * 20 // largura
+            saida += bytes((v, v, v, 255))
+    return bytes(saida)
+
+
+def _detalhe(img, largura, altura, margem=4):
+    return sum(abs(img[(y * largura + x) * 4] - img[(y * largura + x + 1) * 4])
+               + abs(img[(y * largura + x) * 4] - img[((y + 1) * largura + x) * 4])
+               for y in range(margem, altura - margem) for x in range(margem, largura - margem))
+
+
+def _cinza(img, largura, x, y):
+    return img[(y * largura + x) * 4]
+
+
+@pytest.mark.parametrize("filtro", list(gq.FILTROS.values()))
+def test_ampliacao_de_cada_filtro_mantem_a_imagem_no_lugar(filtro):
+    l, a, dl, da = 128, 96, 192, 144
+    origem = _listras(l, a)
+    saida = GERADOR.ampliar(origem, l, a, dl, da, filtro, 0.55, software=True)
+    erro = [abs(_cinza(saida, dl, x, y) - _cinza(origem, l, x * l // dl, y * a // da))
+            for y in range(6, da - 6) for x in range(6, dl - 6)]
+    assert sum(erro) / len(erro) < 20  # mesma imagem, sem deslocar, inverter cores ou ficar preta
+
+
+@pytest.mark.parametrize("filtro", list(gq.FILTROS.values()))
+def test_nitidez_de_cada_filtro_realca_as_bordas(filtro):
+    l, a = 128, 96
+    borrada = GERADOR.ampliar(_listras(64, 64), 64, 64, l, a, 0, 0.0, software=True)
+    assert GERADOR.ampliar(borrada, l, a, l, a, filtro, 0.0, software=True) == borrada  # desligada = intacta
+    nitida = GERADOR.ampliar(borrada, l, a, l, a, filtro, 0.85, software=True)
+    assert _detalhe(nitida, l, a) > _detalhe(borrada, l, a) * 1.03
+
+
+def test_fsr_e_nis_dao_mais_nitidez_que_o_padrao():
+    l, a = 128, 96
+    borrada = GERADOR.ampliar(_listras(64, 64), 64, 64, l, a, 0, 0.0, software=True)
+    padrao, fsr, nis = (_detalhe(GERADOR.ampliar(borrada, l, a, l, a, f, 0.85, software=True), l, a)
+                        for f in (0, 1, 2))
+    assert fsr > padrao and nis > padrao
+
+
+def test_nis_alem_de_2x_usa_o_padrao():
+    origem = _listras(64, 64)
+    assert (GERADOR.ampliar(origem, 64, 64, 192, 192, 2, 0.5, software=True)
+            == GERADOR.ampliar(origem, 64, 64, 192, 192, 0, 0.5, software=True))
+
+
 # ------------------------------------------------------------------ ao vivo (precisa de área de trabalho e GPU)
 aovivo = pytest.mark.skipif(not os.path.isfile(JANELA_TESTE) or bool(os.environ.get("CI")),
                             reason="precisa da janela de teste compilada e de uma área de trabalho com GPU")
@@ -203,3 +257,18 @@ def test_desligar_devolve_o_mouse(jogo):
 @aovivo
 def test_hz_do_monitor(jogo):
     assert 23 <= GERADOR.hz(jogo[1]) <= 1000
+
+
+@aovivo
+@pytest.mark.parametrize("filtro", list(gq.FILTROS.values()))
+def test_filtros_ligados_no_jogo(jogo, filtro):
+    """Ampliando e só centralizando, trocando de filtro e de nitidez com o gerador ligado."""
+    assert GERADOR.iniciar(jogo[1], 2, 1, 0.5, sempre_visivel=True, tela_cheia=True, filtro=filtro)
+    fim = time.monotonic() + 10
+    while GERADOR.status().estado == gq.INICIANDO and time.monotonic() < fim:
+        time.sleep(0.1)
+    for nitidez, cheia in ((0.5, True), (0.0, True), (0.85, False), (0.0, False)):
+        GERADOR.configurar(2, 1, nitidez, tela_cheia=cheia, filtro=filtro)
+        time.sleep(1.0)
+        s = GERADOR.status()
+        assert s.estado == gq.ATIVO and s.fps_saida > 0, (nitidez, cheia, s.mensagem)

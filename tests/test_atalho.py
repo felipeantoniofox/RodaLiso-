@@ -42,6 +42,34 @@ def test_registra_avisa_e_solta():
     b.soltar()
 
 
+def test_funciona_sem_o_aviso_do_windows_e_nao_repete():
+    """Há jogos em que o aviso não chega: vale a consulta das teclas, uma vez por aperto."""
+    recebidos, apertado = [], [False]
+    a = at.Atalho(recebidos.append, consultar=lambda mods, vk: apertado[0])
+
+    def esperar(n):
+        fim = time.monotonic() + 2
+        while len(recebidos) < n and time.monotonic() < fim:
+            time.sleep(0.01)
+        time.sleep(0.1)
+        return len(recebidos)
+
+    assert a.registrar(*RARA)
+    try:
+        time.sleep(0.1)
+        apertado[0] = True
+        assert esperar(1) == 1
+        time.sleep(0.4)
+        ctypes.windll.user32.PostThreadMessageW(a._tid, 0x0312, 1, 0)  # o aviso atrasado do mesmo aperto
+        assert esperar(1) == 1                                          # segurar ou receber de novo não repete
+        apertado[0] = False
+        time.sleep(0.4)
+        apertado[0] = True
+        assert esperar(2) == 2
+    finally:
+        a.soltar()
+
+
 def test_preferencias_estranhas_voltam_ao_padrao():
     def gravar(**k):
         base = {"atalho": [1, 66], "usar_atalho": True, "mult": "3x", "modo": "Qualidade", "nitidez": "Alta",

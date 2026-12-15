@@ -5,26 +5,14 @@
 //   2. CS_Fluxo  : do nível mais grosso ao mais fino, procura para cada bloco DO QUADRO NOVO o vetor v que
 //                  faz anterior(p - v*t) ficar igual a atual(p + v*(1-t)). Como a busca parte do quadro que
 //                  vai ser desenhado, a imagem gerada não tem "buracos".
-//   3. CS_Filtro : mediana vetorial 3x3 (tira vetores isolados errados).
-//   4. PS_Movimento : desloca os dois quadros pelo vetor e mistura, com proteção para HUD parado, bordas da
+//   3. CS_Filtro : mediana vetorial 3x3 (tira vetores isolados errados) e média dos vizinhos parecidos com ela.
+//   4. CS_Propaga: cada bloco experimenta o vetor dos vizinhos e fica com o melhor; depois passa de novo pelo
+//                  filtro. Sem isso, desenhos repetidos (zebra de pista, grades) confundem um bloco com o seguinte.
+//   5. PS_Movimento : desloca os dois quadros pelo vetor e mistura, com proteção para HUD parado, bordas da
 //                  tela, regiões encobertas e cortes de cena.
 // Vetores em pixels da tela, do quadro anterior para o atual.
 
-cbuffer Parametros : register(b0)
-{
-    float2 gTam;        // tamanho da imagem em pixels
-    float2 gTamDestino; // tamanho da textura que está sendo calculada
-    float  gT;          // instante do quadro novo: 0 = anterior, 1 = atual
-    float  gEscala;     // quantos pixels de tela vale 1 pixel do nível atual (2, 4, 8, 16, 32)
-    int    gPrimeiro;   // 1 = nível mais grosso (não tem pai)
-    int    gFino;       // 1 = último nível (refino de subpixel)
-    float  gNitidez;    // 0 a 1
-    float  gCorte;      // erro médio acima do qual se considera corte de cena
-    int    gRaio;       // raio da busca completa em pixels do nível (0 = sem busca, só refino)
-    float  gFolga;
-    float2 gOrigem;     // canto da imagem dentro da saída (tela cheia)
-    float2 gFolga2;
-};
+#include "parametros.hlsli"
 
 SamplerState sLinear : register(s0); // bilinear, clamp
 
@@ -126,6 +114,40 @@ void CS_Fluxo(uint3 id : SV_DispatchThreadID)
     uFluxo[id.xy] = float4(melhor, Diferenca(centro, melhor), semMovimento);
 }
 
+// ------------------------------------------------------------------ 2b. propagação entre vizinhos
+// tPai = vetores já filtrados deste mesmo nível
+[numthreads(8, 8, 1)]
+void CS_Propaga(uint3 id : SV_DispatchThreadID)
+{
+    static const int2 VIZINHOS[12] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1), int2(3, 0), int2(-3, 0),
+                                       int2(0, 3), int2(0, -3), int2(7, 0), int2(-7, 0), int2(0, 7), int2(0, -7) };
+    float2 centro = (id.xy + 0.5) * CELULA * gEscala;
+    int2 tam = int2(gTamDestino);
+    float4 atual = tPai.Load(int3(id.xy, 0));
+    float2 melhor = atual.xy;
+    float custo = Diferenca(centro, melhor);
+    [loop] for (int k = 0; k < 12; k++)
+    {
+        float2 v = tPai.Load(int3(clamp(int2(id.xy) + VIZINHOS[k], 0, tam - 1), 0)).xy;
+        float c = Diferenca(centro, v);
+        if (c + 0.002 < custo) { custo = c; melhor = v; } // só troca se for claramente melhor
+    }
+    static const float2 CRUZ_FINA[4] = { float2(1, 0), float2(-1, 0), float2(0, 1), float2(0, -1) };
+    float passo = gEscala * 0.5;
+    [loop] for (int e = 0; e < 2; e++)
+    {
+        float2 origem = melhor;
+        [loop] for (int k = 0; k < 4; k++)
+        {
+            float2 v = origem + CRUZ_FINA[k] * passo;
+            float c = Diferenca(centro, v);
+            if (c < custo) { custo = c; melhor = v; }
+        }
+        passo *= 0.5;
+    }
+    uFluxo[id.xy] = float4(melhor, custo, atual.w);
+}
+
 // ------------------------------------------------------------------ 3. mediana vetorial
 Texture2D<float4> tFluxoBruto : register(t0);
 
@@ -148,7 +170,17 @@ void CS_Filtro(uint3 id : SV_DispatchThreadID)
         soma += (i == 4) ? 0.0 : 0.5;
         if (soma < menor) { menor = soma; escolhido = viz[i].xy; }
     }
-    uFluxo[id.xy] = float4(escolhido, viz[4].zw);
+    // média com os vizinhos que concordam com a mediana: campo liso onde a superfície é uma só (pista em
+    // perspectiva), sem misturar objetos que andam diferente. Quem combinou melhor (z baixo) pesa mais.
+    float2 acumulado = 0;
+    float peso = 0;
+    [unroll] for (int k = 0; k < 9; k++)
+    {
+        float w = exp(-length(viz[k].xy - escolhido) / 8.0) / (0.02 + viz[k].z);
+        acumulado += viz[k].xy * w;
+        peso += w;
+    }
+    uFluxo[id.xy] = float4(acumulado / peso, viz[4].zw);
 }
 
 // ------------------------------------------------------------------ 4. desenho na tela
@@ -234,8 +266,11 @@ float4 PS_Movimento(float4 pos : SV_Position) : SV_Target
             c.erro += 0.006;
             if (c.erro < m.erro) { m = c; vMelhor = v; }
         }
+    // Pixel idêntico nos dois quadros é quase sempre HUD: "parado" vence com pouca vantagem. Onde o pixel mudou,
+    // precisa ser muito melhor; com margem pequena ele fazia pontinhos soltos na pista.
+    float3 mudanca = abs(tAnt.Load(ip).rgb - tAtu.Load(ip).rgb);
     Amostra z = Avaliar(p, 0);
-    z.erro += 0.015;
+    z.erro += lerp(0.015, 0.12, smoothstep(0.008, 0.04, max(mudanca.r, max(mudanca.g, mudanca.b))));
     if (z.erro < m.erro) { m = z; vMelhor = 0; }
 
     // pixel que veio de fora da tela: só o outro quadro tem a informação
@@ -246,10 +281,8 @@ float4 PS_Movimento(float4 pos : SV_Position) : SV_Target
     if (aFora && !bFora) return float4(m.b, 1);
     if (bFora && !aFora) return float4(m.a, 1);
 
-    // os dois lados discordam (região encoberta): usa o quadro mais próximo no tempo em vez de um "fantasma"
-    float3 misto = lerp(m.a, m.b, gT);
-    float3 unico = gT < 0.5 ? m.a : m.b;
-    return float4(lerp(misto, unico, smoothstep(0.08, 0.22, m.erro)), 1);
+    // Mistura os dois lados. Trocar para um só quadro quando discordavam deixava as bordas serrilhadas.
+    return float4(lerp(m.a, m.b, gT), 1);
 }
 
 // Nitidez adaptativa opcional: realça detalhe limitado ao mínimo/máximo da vizinhança (não cria halos)
@@ -306,4 +339,10 @@ float4 PS_Escala(float4 pos : SV_Position) : SV_Target
 float4 PS_Cursor(float4 pos : SV_Position) : SV_Target
 {
     return tAnt.SampleLevel(sLinear, (pos.xy - gOrigem) / gTamDestino, 0);
+}
+
+// Cópia de uma textura já no tamanho final para o retângulo dela na tela (saída do FSR/NIS)
+float4 PS_Recorte(float4 pos : SV_Position) : SV_Target
+{
+    return float4(tAnt.Load(int3(pos.xy - gOrigem, 0)).rgb, 1);
 }

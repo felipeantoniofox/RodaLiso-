@@ -2,7 +2,7 @@ name: Pipeline DevSecOps - Roda Liso
 
 on:
   push:
-    branches: [ "main", "master" ]
+    branches: [ "main", "master", "melhorias-**" ]
   pull_request:
 
 permissions:
@@ -48,6 +48,14 @@ jobs:
       run: pip-audit -r requirements.txt
       continue-on-error: true   # uma falha publicada hoje em uma biblioteca não deve travar o projeto inteiro
 
+    # A chave vem do cofre do GitHub (Settings > Secrets > Actions) e só existe na máquina que roda o pipeline.
+    # Ela NÃO entra no programa gerado: qualquer pessoa que baixasse o programa conseguiria lê-la.
+    - name: Injetar a chave da API (Secrets)
+      shell: bash
+      env:
+        GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      run: printf 'GROQ_API_KEY=%s\n' "$GROQ_API_KEY" > api.env
+
     # Sai sem a IA local. Para incluir, rode ferramentas/baixar_ia.py antes deste passo.
     - name: Gerar o programa (PyInstaller)
       run: |
@@ -59,6 +67,13 @@ jobs:
         $p = Start-Process dist/RodaLiso/RodaLiso.exe -ArgumentList "--autoteste" -Wait -PassThru
         Get-Content "$env:LOCALAPPDATA/RodaLiso/autoteste.txt"
         exit $p.ExitCode
+
+    - name: Conferir que a chave não foi para o programa
+      shell: bash
+      run: |
+        if [ -n "$(find dist -iname 'api.env')" ] || grep -rqaE 'gsk_[A-Za-z0-9]{20,}' dist; then
+          echo "::error::a chave da API entrou no programa gerado"; exit 1
+        fi
 
     - name: Disponibilizar o programa
       uses: actions/upload-artifact@v4

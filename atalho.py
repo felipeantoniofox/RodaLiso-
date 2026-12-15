@@ -1,10 +1,12 @@
 """Roda Liso - Atalho de teclado que funciona com o jogo na frente.
 
-Usa o RegisterHotKey do Windows: o sistema avisa só quando a combinação escolhida é pressionada. O programa não lê as
-outras teclas, não instala gancho de teclado e não toca no jogo.
+Registra a combinação com o RegisterHotKey do Windows e, além disso, pergunta algumas vezes por segundo se as teclas
+dela estão apertadas: há jogos em que o aviso do Windows não chega. Só as teclas do atalho são consultadas; o programa
+não lê o que se digita, não instala gancho de teclado e não toca no jogo.
 """
 import ctypes
 import threading
+import time
 import tkinter as tk
 from ctypes import wintypes
 
@@ -14,6 +16,7 @@ ALT, CTRL, SHIFT, WIN = 1, 2, 4, 8
 PADRAO = (ALT, 0x42)                      # Alt+B
 _SEM_REPETIR = 0x4000
 _WM_HOTKEY, _WM_QUIT = 0x0312, 0x0012
+_CONSULTA_MS, _INTERVALO_MINIMO = 20, 0.3
 _ESC = 0x1B
 _MODIFICADORES = {0x10, 0x11, 0x12, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5}
 _NOMES = {0x08: "Backspace", 0x09: "Tab", 0x0D: "Enter", 0x13: "Pause", 0x1B: "Esc", 0x20: "Espaço", 0x21: "Page Up",
@@ -62,11 +65,23 @@ def problema(mods: int, vk: int) -> str:
     return ""
 
 
+def apertada(mods: int, vk: int) -> bool:
+    """A combinação está apertada agora, com exatamente esses modificadores?"""
+    tecla = ctypes.windll.user32.GetAsyncKeyState
+
+    def baixa(v):
+        return bool(tecla(v) & 0x8000)
+
+    return baixa(vk) and all(bool(mods & bit) == any(baixa(v) for v in vks) for bit, vks in (
+        (CTRL, (0x11,)), (ALT, (0x12,)), (SHIFT, (0x10,)), (WIN, (0x5B, 0x5C))))
+
+
 class Atalho:
     """Registra uma combinação. acionado(hwnd) é chamado em outra thread, com a janela que estava na frente."""
 
-    def __init__(self, acionado):
+    def __init__(self, acionado, consultar=apertada):
         self._acionado = acionado
+        self._consultar = consultar
         self._thread = None
         self._tid = 0
 
@@ -88,10 +103,28 @@ class Atalho:
             pronto.set()
             if not ok:
                 return
+            # "armado" evita ligar e desligar duas vezes: os dois avisos do mesmo aperto contam como um só
+            armado, ultimo = not self._consultar(mods, vk), 0.0
+
+            def disparar():
+                nonlocal armado, ultimo
+                if armado and time.monotonic() - ultimo >= _INTERVALO_MINIMO:
+                    ultimo = time.monotonic()
+                    self._acionado(u32.GetForegroundWindow() or 0)
+                armado = False
+
             try:
-                while u32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-                    if msg.message == _WM_HOTKEY:
-                        self._acionado(u32.GetForegroundWindow() or 0)
+                while True:
+                    u32.MsgWaitForMultipleObjects(0, None, False, _CONSULTA_MS, 0x04FF)  # acorda com mensagem
+                    while u32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
+                        if msg.message == _WM_QUIT:
+                            return
+                        if msg.message == _WM_HOTKEY:
+                            disparar()
+                    if self._consultar(mods, vk):
+                        disparar()
+                    else:
+                        armado = True
             finally:
                 u32.UnregisterHotKey(None, 1)
 

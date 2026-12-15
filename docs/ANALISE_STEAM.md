@@ -30,14 +30,14 @@ Nomes de jogos podem ser citados para dizer com o que o programa é compatível.
 
 ### O que pode, com aviso de licença
 
-PresentMon (MIT), AMD FidelityFX CAS (MIT), WinUtil (MIT), llama.cpp (MIT), modelo Qwen3 0.6B (Apache-2.0), Python, psutil, LangGraph e dependências têm licenças permissivas ou MPL-2.0. Nenhuma é GPL, que [não combina com o Steamworks SDK](https://partner.steamgames.com/doc/sdk/uploading/distributing_opensource). O módulo `pawnio/RyzenSMU.bin` é LGPL-2.1: vai como arquivo separado, sem alteração, com a licença e o endereço do código-fonte. Os textos vão no `LICENCAS_TERCEIROS.txt`, gerado a cada build.
+PresentMon (MIT), AMD FidelityFX CAS e FSR 1 (MIT), NVIDIA Image Scaling (MIT), WinUtil (MIT), llama.cpp (MIT), modelo Qwen3 0.6B (Apache-2.0), Python, psutil, LangGraph e dependências têm licenças permissivas ou MPL-2.0. Nenhuma é GPL, que [não combina com o Steamworks SDK](https://partner.steamgames.com/doc/sdk/uploading/distributing_opensource). O módulo `pawnio/RyzenSMU.bin` é LGPL-2.1: vai como arquivo separado, sem alteração, com a licença e o endereço do código-fonte. Os textos vão no `LICENCAS_TERCEIROS.txt`, gerado a cada build. A MIT libera o código, não as marcas: "AMD FSR" e "NVIDIA NIS" aparecem só para dizer qual algoritmo está sendo usado, sem logotipos e sem sugerir parceria ou aprovação das fabricantes.
 
 ## Riscos por função
 
 | Função | Risco | O que foi feito | Pendente |
 |---|---|---|---|
 | Presets | Baixo | Só muda opções gráficas, com prévia, backup e reversão | Testar cada nível dentro dos jogos |
-| Gerador de quadros | Baixo a médio | Não injeta nada; avisa em jogos competitivos; o atalho usa o registro oficial do Windows, sem gancho de teclado; o mouse só é preso com a imagem ampliada e o jogo na frente | Testar em jogos reais. Cada anticheat decide o que aceita |
+| Gerador de quadros | Baixo a médio | Não injeta nada; avisa em jogos competitivos; o atalho usa o registro do Windows e consulta só as teclas dele, sem gancho de teclado; o mouse só é preso com a imagem ampliada e o jogo na frente | Testar em jogos reais. Cada anticheat decide o que aceita |
 | Trava de FPS (RivaTuner) | Médio | O programa não distribui o RivaTuner: só grava o limite no perfil do jogo que o usuário escolheu e devolve depois; não trava jogos competitivos | O RivaTuner injeta no jogo. Dizer na página da loja que a trava depende dele |
 | Otimizador de SO | Médio | Nada é desinstalado: tudo é desativado, com aviso, backup e reversão testada | Ainda mexe em serviços e políticas do Windows; a decisão final é da Valve |
 | Agente de IA | Baixo a médio | Regras decidem; IA opcional, local ou na nuvem, desligada por padrão. Na nuvem, a chave é do usuário, com aviso do que é enviado | Declarar a IA (abaixo) |

@@ -22,7 +22,7 @@ import limitador_fps
 import tema
 from caminhos import CONGELADO, dado, gravar_atomico, recurso
 
-VERSAO_DLL = 2
+VERSAO_DLL = 4
 ATALHO = "Ctrl+Alt+F9"     # desligamento de emergência, dentro da DLL
 _ARQUIVO = "rodaliso_gerador.json"
 PARADO, INICIANDO, ATIVO, AGUARDANDO, ERRO = range(5)
@@ -40,6 +40,11 @@ MODOS = {
     "Simples (quase sem GPU)": 0,
 }
 NITIDEZ = {"Desligada": 0.0, "Baixa": 0.3, "Média": 0.55, "Alta": 0.85}
+# Como a imagem é ampliada na tela cheia e recebe nitidez. FSR 1 (AMD) e NIS (NVIDIA) são código aberto
+# (licença MIT) e funcionam em placa de vídeo de qualquer marca.
+FILTROS = {"Padrão (leve)": 0, "AMD FSR 1": 1, "NVIDIA NIS": 2}
+
+NITIDEZ_DO_FILTRO = {n: v for n, v in NITIDEZ.items() if v}  # na aba de filtros, "desligada" não faria nada
 
 # Limite de FPS do jogo: -1 = calculado pela taxa do monitor, 0 = não travar
 AUTOMATICO, SEM_LIMITE = -1, 0
@@ -57,7 +62,7 @@ _IGNORAR = {"explorer.exe", "applicationframehost.exe", "textinputhost.exe", "sy
 class _Config(ctypes.Structure):
     _fields_ = [("tamanho", ctypes.c_uint32), ("multiplicador", ctypes.c_int32), ("modo", ctypes.c_int32),
                 ("nitidez", ctypes.c_float), ("sempre_visivel", ctypes.c_int32), ("tela_cheia", ctypes.c_int32),
-                ("contador", ctypes.c_int32)]
+                ("contador", ctypes.c_int32), ("filtro", ctypes.c_int32)]
 
 
 class Status(ctypes.Structure):
@@ -96,17 +101,22 @@ class Gerador:
         dll.rl_configurar.argtypes = [ctypes.POINTER(_Config)]
         dll.rl_status.argtypes = [ctypes.POINTER(Status)]
         dll.rl_hz_da_janela.argtypes = [wintypes.HWND]
+        dll.rl_pasta_gravacao.argtypes, dll.rl_pasta_gravacao.restype = [ctypes.c_wchar_p], None
+        dll.rl_pasta_gravacao(dado("gravacoes"))
         dll.rl_parar.argtypes, dll.rl_parar.restype = [], None
         dll.rl_interpolar_imagens.argtypes = [
             ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int32, ctypes.c_int32, ctypes.c_float, ctypes.c_int32,
+            ctypes.c_float, ctypes.c_int32, ctypes.c_char_p]
+        dll.rl_ampliar_imagem.argtypes = [
+            ctypes.c_char_p, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
             ctypes.c_float, ctypes.c_int32, ctypes.c_char_p]
         self._dll = dll
         atexit.register(self.parar)  # nunca deixa a thread viva quando o programa fecha
 
     @staticmethod
-    def _config(multiplicador, modo, nitidez, sempre_visivel=False, tela_cheia=False, contador=True):
+    def _config(multiplicador, modo, nitidez, sempre_visivel=False, tela_cheia=False, contador=True, filtro=0):
         return _Config(ctypes.sizeof(_Config), multiplicador, modo, nitidez, int(sempre_visivel), int(tela_cheia),
-                       int(contador))
+                       int(contador), filtro)
 
     def validar(self, hwnd) -> str:
         """'' se a janela serve; senão, o motivo."""
@@ -118,12 +128,12 @@ class Gerador:
         return self._dll.rl_hz_da_janela(hwnd)
 
     def iniciar(self, hwnd, multiplicador=2, modo=1, nitidez=0.0, sempre_visivel=False, tela_cheia=False,
-                contador=True) -> bool:
-        config = self._config(multiplicador, modo, nitidez, sempre_visivel, tela_cheia, contador)
+                contador=True, filtro=0) -> bool:
+        config = self._config(multiplicador, modo, nitidez, sempre_visivel, tela_cheia, contador, filtro)
         return bool(self._dll.rl_iniciar(hwnd, ctypes.byref(config)))
 
-    def configurar(self, multiplicador, modo, nitidez, tela_cheia=False, contador=True):
-        config = self._config(multiplicador, modo, nitidez, False, tela_cheia, contador)
+    def configurar(self, multiplicador, modo, nitidez, tela_cheia=False, contador=True, filtro=0):
+        config = self._config(multiplicador, modo, nitidez, False, tela_cheia, contador, filtro)
         self._dll.rl_configurar(ctypes.byref(config))
 
     def parar(self):
@@ -144,6 +154,18 @@ class Gerador:
         hr = self._dll.rl_interpolar_imagens(anterior, atual, largura, altura, t, modo, nitidez, int(software), saida)
         if hr != 0:
             raise OSError(f"interpolação falhou (0x{hr & 0xFFFFFFFF:08X})")
+        return saida.raw
+
+    def ampliar(self, imagem: bytes, largura, altura, nova_largura, nova_altura, filtro=0, nitidez=0.0,
+                software=False) -> bytes:
+        """Só a ampliação/nitidez de uma imagem BGRA (usado pelos testes de qualidade)."""
+        if len(imagem) != largura * altura * 4:
+            raise ValueError("imagem com tamanho errado")
+        saida = ctypes.create_string_buffer(nova_largura * nova_altura * 4)
+        hr = self._dll.rl_ampliar_imagem(imagem, largura, altura, nova_largura, nova_altura, filtro, nitidez,
+                                         int(software), saida)
+        if hr != 0:
+            raise OSError(f"ampliação falhou (0x{hr & 0xFFFFFFFF:08X})")
         return saida.raw
 
 
@@ -183,7 +205,8 @@ def _administrador() -> bool:
 def ler_preferencias() -> dict:
     """Opções e atalho da última vez; qualquer valor estranho volta ao padrão."""
     p = {"atalho": atalho.PADRAO, "usar_atalho": True, "mult": "2x (recomendado)", "modo": "Desempenho (PC fraco)",
-         "nitidez": "Desligada", "confirmados": [], "limite": AUTOMATICO, "tela_cheia": True, "contador": True}
+         "nitidez": "Desligada", "filtro": "Padrão (leve)", "confirmados": [],
+         "filtro_jogo": "AMD FSR 1", "nitidez_jogo": "Média", "cheia_jogo": False, "limite": AUTOMATICO, "tela_cheia": True, "contador": True}
     try:
         with open(dado(_ARQUIVO), "r", encoding="utf-8") as f:
             g = json.load(f)
@@ -201,6 +224,12 @@ def ler_preferencias() -> dict:
             p["limite"] = limite
         p["tela_cheia"] = g.get("tela_cheia", True) is not False
         p["contador"] = g.get("contador", True) is not False
+        if g.get("filtro") in FILTROS:
+            p["filtro"] = g["filtro"]
+        for nome, opcoes in (("filtro_jogo", FILTROS), ("nitidez_jogo", NITIDEZ_DO_FILTRO)):
+            if g.get(nome) in opcoes:
+                p[nome] = g[nome]
+        p["cheia_jogo"] = g.get("cheia_jogo") is True
     except (OSError, ValueError, KeyError, TypeError):
         pass
     return p
@@ -228,6 +257,21 @@ def listar_janelas(validar) -> list:
     return achadas
 
 
+def proteger_do_limite_geral():
+    """O limite geral do RivaTuner travaria a nossa própria janela. Devolve (aviso, cor) quando não dá para evitar."""
+    if not limitador_fps.pasta_rtss():
+        return None
+    try:
+        if _administrador():
+            limitador_fps.proteger_programa()
+        elif limitador_fps.limite_global():
+            return (f"O RivaTuner tem um limite geral de {limitador_fps.limite_global()} FPS que também trava o Roda "
+                    "Liso. Reabra o Roda Liso como administrador.", "#dc3545")
+    except (limitador_fps.ErroLimite, OSError) as e:
+        return str(e), "#ff9800"
+    return None
+
+
 # ======================================================================================
 # Tela
 # ======================================================================================
@@ -243,6 +287,8 @@ class PainelGeradorQuadros(tk.Frame):
         self._tarefa = None
         self._travado = None  # (hwnd, exe) do jogo com o FPS travado por nós
         self._alvo = None     # (hwnd, exe) do jogo com o gerador ligado
+        self._ligado = False  # o motor está ligado por esta aba (ele também serve à aba Filtros de Imagem)
+        self.filtro = None    # o painel dessa outra aba
         self._pref = ler_preferencias()
         self._acionados = []  # janelas que estavam na frente quando o atalho foi pressionado (vem de outra thread)
         self._atalho = atalho.Atalho(self._acionados.append)
@@ -279,9 +325,10 @@ class PainelGeradorQuadros(tk.Frame):
         for i in (0, 1):
             grade.grid_columnconfigure(i, weight=1, uniform="opcoes")
 
-        def seletor(linha_, coluna, texto, opcoes, padrao, ao_mudar):
+        def seletor(linha_, coluna, texto, opcoes, padrao, ao_mudar, colunas=1):
             caixa = tk.Frame(grade, bg="#121212")
-            caixa.grid(row=linha_, column=coluna, sticky="ew", padx=(0, 5) if not coluna else (5, 0), pady=(0, px(10)))
+            margem = (0, 0) if colunas > 1 else (0, 5) if not coluna else (5, 0)
+            caixa.grid(row=linha_, column=coluna, columnspan=colunas, sticky="ew", padx=margem, pady=(0, px(10)))
             rotulo(caixa, texto)
             c = combo_cls(caixa, list(opcoes), fonte=(tema.FONTE, 10), altura=40)
             c.config(width=1)  # sem isso cada lista pede uma largura grande e as duas estouram o cartão
@@ -296,6 +343,8 @@ class PainelGeradorQuadros(tk.Frame):
                                     next(n for n, v in limites.items() if v == self._pref["limite"]), self._mudou_limite)
         self.combo_modo = seletor(1, 0, "Modo", MODOS, self._pref["modo"], self._reconfigurar)
         self.combo_nitidez = seletor(1, 1, "Nitidez", NITIDEZ, self._pref["nitidez"], self._reconfigurar)
+        self.combo_filtro = seletor(2, 0, "Filtro de ampliação e nitidez", FILTROS, self._pref["filtro"],
+                                    self._reconfigurar, colunas=2)
 
         linha_limite = tk.Frame(col, bg="#121212")
         linha_limite.pack(fill="x", pady=(0, px(10)))
@@ -354,9 +403,12 @@ class PainelGeradorQuadros(tk.Frame):
                  "de vídeo. Se não segurar, abaixe os gráficos do jogo ou trave em um valor menor.\n"
                  "• Para ampliar para tela cheia, deixe a janela do jogo menor que a tela (por exemplo 1280x720). "
                  "Assim o jogo também fica mais leve.\n"
+                 "• Filtro: o AMD FSR 1 e o NVIDIA NIS ampliam acompanhando as bordas e dão mais nitidez, gastando um "
+                 "pouco mais da placa de vídeo. O NIS amplia no máximo 2x.\n"
                  "• O comando demora um pouco mais a responder: não é indicado para jogos competitivos.\n"
                  "• Objetos rápidos podem mostrar pequenas falhas.\n"
-                 f"• {ATALHO} também desliga a qualquer momento.")
+                 f"• {ATALHO} também desliga a qualquer momento.\n"
+                 "• Ctrl+Alt+G grava alguns segundos do jogo (só no seu PC), para investigar falhas.")
         quebrar(lbl_ajuda).pack(fill="both", expand=True)
 
         self._mostrar_atalho()
@@ -375,6 +427,7 @@ class PainelGeradorQuadros(tk.Frame):
     # ----- atalho e preferências -----
     def _guardar(self):
         self._pref.update(mult=self.combo_mult.get(), modo=self.combo_modo.get(), nitidez=self.combo_nitidez.get(),
+                          filtro=self.combo_filtro.get(),
                           usar_atalho=self.var_atalho.get(), tela_cheia=self.var_tela_cheia.get(),
                           contador=self.var_contador.get())
         try:
@@ -428,7 +481,7 @@ class PainelGeradorQuadros(tk.Frame):
 
     def alternar(self, hwnd):
         """Atalho pressionado: desliga se estiver ligado; senão liga na janela que estava na frente."""
-        if self._gerador.status().estado in (INICIANDO, ATIVO, AGUARDANDO):
+        if self._ligado and self._gerador.status().estado in (INICIANDO, ATIVO, AGUARDANDO):
             self.desligar()
             return
         alvo = None
@@ -469,10 +522,11 @@ class PainelGeradorQuadros(tk.Frame):
         return MULTIPLICADORES[self.combo_mult.get()], MODOS[self.combo_modo.get()], NITIDEZ[self.combo_nitidez.get()]
 
     def _extras(self):
-        return {"tela_cheia": self.var_tela_cheia.get(), "contador": self.var_contador.get()}
+        return {"tela_cheia": self.var_tela_cheia.get(), "contador": self.var_contador.get(),
+                "filtro": FILTROS[self.combo_filtro.get()]}
 
     def _reconfigurar(self):
-        if self._gerador:
+        if self._gerador and self._ligado:
             self._gerador.configurar(*self._opcoes(), **self._extras())
         self._guardar()
         self._aplicar_limite()  # o limite automático muda junto com o multiplicador
@@ -539,17 +593,9 @@ class PainelGeradorQuadros(tk.Frame):
         return True
 
     def _proteger_gerador(self):
-        """O limite geral do RivaTuner travaria o próprio gerador."""
-        if not limitador_fps.pasta_rtss():
-            return
-        try:
-            if _administrador():
-                limitador_fps.proteger_programa()
-            elif limitador_fps.limite_global():
-                self._avisar_limite(f"O RivaTuner tem um limite geral de {limitador_fps.limite_global()} FPS que também "
-                                    "trava o gerador. Reabra o Roda Liso como administrador.", "#dc3545")
-        except (limitador_fps.ErroLimite, OSError) as e:
-            self._avisar_limite(str(e), "#ff9800")
+        aviso = proteger_do_limite_geral()
+        if aviso:
+            self._avisar_limite(*aviso)
 
     def _soltar_jogo(self, exe):
         self._travado = None
@@ -602,8 +648,8 @@ class PainelGeradorQuadros(tk.Frame):
         """Jogos online: pergunta uma vez por jogo."""
         if exe.lower() not in COMPETITIVOS or exe.lower() in self._pref["confirmados"]:
             return True
-        texto = (f"{titulo} é um jogo com modo online e anticheat.\n\nO gerador não altera nem lê o jogo, mas cada empresa "
-                 "decide o que permite, e ele aumenta o atraso dos comandos.\n\nUsar mesmo assim? (não pergunto de novo "
+        texto = (f"{titulo} é um jogo com modo online e anticheat.\n\nO Roda Liso não altera nem lê o jogo, mas cada empresa "
+                 "decide o que permite, e isto aumenta o atraso dos comandos.\n\nUsar mesmo assim? (não pergunto de novo "
                  "para este jogo)")
         if pelo_atalho:  # o jogo está na frente: a pergunta precisa aparecer por cima dele
             sim = ctypes.windll.user32.MessageBoxW(None, texto, "Roda Liso - jogo online", 0x4 | 0x30 | 0x10000 | 0x40000) == 6
@@ -618,8 +664,11 @@ class PainelGeradorQuadros(tk.Frame):
         hwnd, titulo, exe = alvo
         if not self._confirmar(titulo, exe, pelo_atalho):
             return True  # foi uma escolha, não um erro
+        if self.filtro:
+            self.filtro.ceder_motor()
         self._soltar_fps()
         self._proteger_gerador()
+        self._ligado = False
         if not self._gerador.iniciar(hwnd, *self._opcoes(), **self._extras()):
             self._soltar_fps()
             self._mostrar(self._gerador.status().mensagem or "Não consegui iniciar.", "#dc3545")
@@ -628,13 +677,26 @@ class PainelGeradorQuadros(tk.Frame):
             return False
         self.btn_ligar.config(state="disabled")
         self.btn_desligar.config(state="normal")
+        self._ligado = True
         self._alvo = (hwnd, exe)
         self._travar(hwnd, exe)
         ctypes.windll.user32.SetForegroundWindow(wintypes.HWND(hwnd))
         self._acompanhar()
         return True
 
+    def ceder_motor(self):
+        """A aba Filtros de Imagem vai usar o motor: o gerador desliga."""
+        if not self._ligado:
+            return
+        if self._tarefa:
+            self.after_cancel(self._tarefa)
+            self._tarefa = None
+        self.desligar()
+        self.lbl_fps.config(text="—")
+        self._mostrar("Desligado: o filtro da aba Filtros de Imagem foi ligado.")
+
     def desligar(self):
+        self._ligado = False
         if self._gerador:
             self._gerador.parar()
         self._soltar_fps()
@@ -647,6 +709,7 @@ class PainelGeradorQuadros(tk.Frame):
         if self._atualizar_tela():
             self._tarefa = self.after(500, self._acompanhar)
         else:
+            self._ligado = False
             self._soltar_fps()  # desligou sozinho: o jogo fechou ou foi usado Ctrl+Alt+F9
 
     def _atualizar_tela(self) -> bool:
@@ -670,3 +733,172 @@ class PainelGeradorQuadros(tk.Frame):
             self.btn_ligar.config(state="normal")
             self.btn_desligar.config(state="disabled")
         return ligado
+
+
+class PainelFiltros(tk.Frame):
+    """Aba Filtros de Imagem: nitidez e ampliação (FSR 1 / NIS) sem gerar quadros e sem preset.
+    Usa o mesmo motor do Gerador de Quadros, então só um dos dois fica ligado por vez."""
+
+    def __init__(self, master, gerador, painel_cls, combo_cls, botao, titulo_card, px, duas_colunas, quebrar):
+        super().__init__(master, bg="#000000")
+        self._g = gerador  # PainelGeradorQuadros: dono do motor, das preferências e do aviso de jogo online
+        gerador.filtro = self
+        self._motor = gerador._gerador
+        self._ligado = False
+        self._tarefa = None
+        self._janelas = []
+        pref = gerador._pref
+
+        esq = painel_cls(self, raio=14, padding=20)
+        col = esq.conteudo
+        titulo_card(col, "Filtro", "Só nitidez e ampliação, sem gerar quadros e sem mexer no jogo.")
+
+        def rotulo(texto):
+            tk.Label(col, text=texto, font=(tema.FONTE, 10, "bold"), fg="#ffffff", bg="#121212").pack(
+                anchor="w", pady=(0, px(4)))
+
+        def seletor(texto, opcoes, padrao):
+            rotulo(texto)
+            c = combo_cls(col, list(opcoes), fonte=(tema.FONTE, 10), altura=40)
+            c.config(width=1)
+            c.set(padrao)
+            c.pack(fill="x", pady=(0, px(10)))
+            c.bind("<<ComboboxSelected>>", lambda _e: self._mudou())
+            return c
+
+        rotulo("Janela do jogo")
+        linha = tk.Frame(col, bg="#121212")
+        linha.pack(fill="x", pady=(0, px(10)))
+        botao(linha, "ATUALIZAR", self.atualizar_janelas, cor="#4b5563").pack(side="right", padx=(px(8), 0))
+        self.combo_janela = combo_cls(linha, [], fonte=(tema.FONTE, 10), altura=40)
+        self.combo_janela.pack(side="left", fill="x", expand=True)
+
+        botoes = tk.Frame(col, bg="#121212")
+        botoes.pack(fill="x", pady=(0, px(14)))
+        for i in (0, 1):
+            botoes.grid_columnconfigure(i, weight=1, uniform="filtros")
+        self.btn_ligar = botao(botoes, "LIGAR FILTRO", self.ligar)
+        self.btn_ligar.grid(row=0, column=0, sticky="ew", padx=(0, 5))
+        self.btn_desligar = botao(botoes, "DESLIGAR", self.desligar, cor="#4b5563", state="disabled")
+        self.btn_desligar.grid(row=0, column=1, sticky="ew", padx=(5, 0))
+
+        self.combo_filtro = seletor("Filtro", FILTROS, pref["filtro_jogo"])
+        self.combo_nitidez = seletor("Nitidez", NITIDEZ_DO_FILTRO, pref["nitidez_jogo"])
+        self.var_tela_cheia = tk.BooleanVar(value=pref["cheia_jogo"])
+        tk.Checkbutton(
+            col, text=" Ampliar para tela cheia sem bordas", variable=self.var_tela_cheia, command=self._mudou,
+            bg="#121212", fg="#ffffff", selectcolor="#1a1a1a", activebackground="#121212", activeforeground="#ffffff",
+            anchor="w", bd=0, font=(tema.FONTE, 10, "bold")).pack(fill="x", pady=(0, px(10)))
+
+        dir_ = painel_cls(self, raio=14, padding=20)
+        duas_colunas(self, esq, dir_)
+        info = dir_.conteudo
+        titulo_card(info, "Situação", "O filtro vale enquanto a janela escolhida estiver na frente.")
+        self.lbl_status = tk.Label(info, text="Desligado.", font=(tema.FONTE, 10, "bold"), fg="#aaaaaa",
+                                   bg="#121212", anchor="w", justify="left")
+        quebrar(self.lbl_status).pack(fill="x", pady=(0, px(4)))
+        self.lbl_detalhes = tk.Label(info, text="", font=(tema.FONTE, 10), fg="#aaaaaa", bg="#121212", anchor="w",
+                                     justify="left")
+        quebrar(self.lbl_detalhes).pack(fill="x", pady=(0, px(12)))
+        ajuda = tk.Label(
+            info, font=(tema.FONTE, 10), fg="#aaaaaa", bg="#121212", anchor="nw", justify="left",
+            text="Como usar:\n"
+                 "1. No jogo, escolha o modo janela ou janela sem bordas.\n"
+                 "2. Escolha a janela, o filtro e a nitidez, e clique em LIGAR FILTRO.\n\n"
+                 "• Para desligar: botão DESLIGAR ou Ctrl+Alt+F9.\n"
+                 "• Nitidez não aumenta o FPS. O ganho vem de rodar o jogo em resolução menor (por exemplo 1280x720) "
+                 "e marcar a tela cheia. O NIS amplia no máximo 2x.\n"
+                 "• Aumenta um pouco o atraso dos comandos: não é indicado para jogos competitivos.\n"
+                 "• Ligar o filtro desliga o Gerador de Quadros, que já tem estes filtros nas opções dele.")
+        quebrar(ajuda).pack(fill="both", expand=True)
+
+        if self._motor:
+            self.bind("<Map>", lambda _e: self.atualizar_janelas())  # ao abrir a aba
+        else:
+            self._mostrar(gerador._erro, "#dc3545")
+            self.btn_ligar.config(state="disabled")
+
+    def _mostrar(self, texto, cor="#aaaaaa"):
+        self.lbl_status.config(text=texto, fg=cor)
+
+    def atualizar_janelas(self):
+        i = self.combo_janela.current()
+        atual = self._janelas[i] if 0 <= i < len(self._janelas) else None
+        self._janelas = listar_janelas(self._motor.validar)
+        nomes = []
+        for n, (_, titulo, exe) in enumerate(self._janelas):
+            nome = f"{titulo[:44]} ({exe})"
+            nomes.append(nome if nome not in nomes else f"{nome} #{n + 1}")
+        self.combo_janela.configurar_valores(nomes)
+        if atual:
+            self.combo_janela.set(next((n for n, j in zip(nomes, self._janelas) if j[0] == atual[0]), ""))
+
+    def _opcoes(self):
+        """Argumentos do motor: multiplicador 1 = não gera quadros."""
+        return (1, MODOS["Desempenho (PC fraco)"], NITIDEZ_DO_FILTRO[self.combo_nitidez.get()]), {
+            "tela_cheia": self.var_tela_cheia.get(), "contador": False, "filtro": FILTROS[self.combo_filtro.get()]}
+
+    def _mudou(self):
+        self._g._pref.update(filtro_jogo=self.combo_filtro.get(), nitidez_jogo=self.combo_nitidez.get(),
+                             cheia_jogo=self.var_tela_cheia.get())
+        self._g._guardar()
+        if self._ligado:
+            posicionais, nomeados = self._opcoes()
+            self._motor.configurar(*posicionais, **nomeados)
+
+    def ligar(self):
+        i = self.combo_janela.current()
+        if not 0 <= i < len(self._janelas):
+            self._mostrar("Escolha a janela do jogo.", "#ff9800")
+            return
+        hwnd, titulo, exe = self._janelas[i]
+        if not self._g._confirmar(titulo, exe, False):
+            return
+        self._g.ceder_motor()
+        aviso = proteger_do_limite_geral()
+        posicionais, nomeados = self._opcoes()
+        if not self._motor.iniciar(hwnd, *posicionais, **nomeados):
+            self._encerrar(self._motor.status().mensagem or "Não consegui iniciar.", "#dc3545")
+            self.atualizar_janelas()
+            return
+        self._ligado = True
+        self.btn_ligar.config(state="disabled")
+        self.btn_desligar.config(state="normal")
+        self.lbl_detalhes.config(text=aviso[0] if aviso else "", fg=aviso[1] if aviso else "#aaaaaa")
+        ctypes.windll.user32.SetForegroundWindow(wintypes.HWND(hwnd))
+        self._acompanhar()
+
+    def desligar(self):
+        if self._ligado:
+            self._motor.parar()
+        self._encerrar("Desligado.")
+
+    def ceder_motor(self):
+        """O Gerador de Quadros vai usar o motor: o filtro desliga."""
+        if self._ligado:
+            self._motor.parar()
+            self._encerrar("Desligado: o Gerador de Quadros foi ligado.")
+
+    def _encerrar(self, texto, cor="#aaaaaa"):
+        self._ligado = False
+        if self._tarefa:
+            self.after_cancel(self._tarefa)
+            self._tarefa = None
+        self.btn_ligar.config(state="normal")
+        self.btn_desligar.config(state="disabled")
+        self.lbl_detalhes.config(text="", fg="#aaaaaa")
+        self._mostrar(texto, cor)
+
+    def _acompanhar(self):
+        self._tarefa = None
+        s = self._motor.status()
+        if s.estado not in (INICIANDO, ATIVO, AGUARDANDO):  # o jogo fechou, erro ou Ctrl+Alt+F9
+            self._encerrar(s.mensagem, "#dc3545" if s.estado == ERRO else "#aaaaaa")
+            return
+        self._mostrar(s.mensagem, {ATIVO: "#28a745", AGUARDANDO: "#ff9800"}.get(s.estado, "#aaaaaa"))
+        if s.largura and self.lbl_detalhes.cget("fg") == "#aaaaaa":  # não cobre um aviso em destaque
+            tamanho = f"{s.largura}x{s.altura}"
+            if (s.saida_largura, s.saida_altura) != (s.largura, s.altura):
+                tamanho += f" ampliado para {s.saida_largura}x{s.saida_altura}"
+            self.lbl_detalhes.config(text=tamanho)
+        self._tarefa = self.after(500, self._acompanhar)

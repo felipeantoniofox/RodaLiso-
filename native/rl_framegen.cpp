@@ -40,6 +40,7 @@
 #include "CS_LumaCor.h"
 #include "CS_LumaReduz.h"
 #include "CS_Fluxo.h"
+#include "CS_Propaga.h"
 #include "CS_Filtro.h"
 #include "VS_Tela.h"
 #include "PS_Copia.h"
@@ -48,6 +49,15 @@
 #include "PS_Nitidez.h"
 #include "PS_Escala.h"
 #include "PS_Cursor.h"
+#include "PS_Recorte.h"
+#include "PS_Easu.h"
+#include "PS_Rcas.h"
+#include "CS_Nis.h"
+#include "CS_NisNitidez.h"
+#pragma warning(push)
+#pragma warning(disable : 4324) // o alinhamento de 256 bytes do NIS é o que o buffer da GPU exige
+#include "terceiros/nis/NIS_Config.h"
+#pragma warning(pop)
 
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
@@ -69,6 +79,7 @@ namespace wgd = winrt::Windows::Graphics::DirectX;
 // ------------------------------------------------------------------ contrato com o Python
 enum Estado : int32_t { PARADO = 0, INICIANDO = 1, ATIVO = 2, AGUARDANDO = 3, ERRO = 4 };
 enum Modo : int32_t { MISTURA = 0, DESEMPENHO = 1, QUALIDADE = 2 };
+enum Filtro : int32_t { PADRAO = 0, FSR1 = 1, NIS = 2 };
 
 struct RLConfig
 {
@@ -79,6 +90,7 @@ struct RLConfig
     int32_t  sempre_visivel;// 1 = não esconder quando o jogo perde o foco (usado nos testes)
     int32_t  tela_cheia;    // 1 = amplia a janela do jogo para o monitor inteiro, mantendo a proporção
     int32_t  contador;      // 1 = mostra o FPS no canto superior esquerdo
+    int32_t  filtro;        // Filtro: como amplia a imagem e dá nitidez
 };
 
 struct RLStatus
@@ -136,6 +148,7 @@ struct Textura
 };
 
 static const int NIVEIS = 5; // 1/2, 1/4, 1/8, 1/16, 1/32
+static const int PROPAGACOES = 2; // voltas de troca de vetores entre blocos vizinhos
 
 struct Quadro
 {
@@ -152,6 +165,7 @@ public:
     ComPtr<ID3D11Device> dev;
     ComPtr<ID3D11DeviceContext> ctx;
     UINT l = 0, a = 0;
+    int filtro = PADRAO;
 
     void Iniciar(ID3D11Device* d, ID3D11DeviceContext* c)
     {
@@ -161,6 +175,7 @@ public:
         cs(g_CS_LumaCor, sizeof g_CS_LumaCor, csLumaCor);
         cs(g_CS_LumaReduz, sizeof g_CS_LumaReduz, csLumaReduz);
         cs(g_CS_Fluxo, sizeof g_CS_Fluxo, csFluxo);
+        cs(g_CS_Propaga, sizeof g_CS_Propaga, csPropaga);
         cs(g_CS_Filtro, sizeof g_CS_Filtro, csFiltro);
         ps(g_PS_Copia, sizeof g_PS_Copia, psCopia);
         ps(g_PS_Mistura, sizeof g_PS_Mistura, psMistura);
@@ -168,6 +183,15 @@ public:
         ps(g_PS_Nitidez, sizeof g_PS_Nitidez, psNitidez);
         ps(g_PS_Escala, sizeof g_PS_Escala, psEscala);
         ps(g_PS_Cursor, sizeof g_PS_Cursor, psCursor);
+        ps(g_PS_Recorte, sizeof g_PS_Recorte, psRecorte);
+        ps(g_PS_Easu, sizeof g_PS_Easu, psEasu);
+        ps(g_PS_Rcas, sizeof g_PS_Rcas, psRcas);
+        cs(g_CS_Nis, sizeof g_CS_Nis, csNis);
+        cs(g_CS_NisNitidez, sizeof g_CS_NisNitidez, csNisNitidez);
+        coefEscala = Tabela(&coef_scale[0][0]);
+        coefNitidez = Tabela(&coef_usm[0][0]);
+        D3D11_BUFFER_DESC bn{ sizeof(NISConfig), D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
+        Checar(dev->CreateBuffer(&bn, nullptr, &cbNis), L"buffer");
         D3D11_BLEND_DESC md{};
         md.RenderTarget[0] = { TRUE, D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_OP_ADD,
                                D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_OP_ADD, D3D11_COLOR_WRITE_ENABLE_ALL };
@@ -188,6 +212,7 @@ public:
     void Redimensionar(UINT largura, UINT altura)
     {
         l = largura; a = altura;
+        meio = Textura{};
         for (int n = 0; n < NIVEIS; n++)
         {
             UINT ln = Dim(l, n), an = Dim(a, n);
@@ -204,11 +229,44 @@ public:
     // Amplia o quadro montado em Composta() para o retângulo r da saída
     void Ampliar(ID3D11RenderTargetView* destino, const RECT& r, float nitidez)
     {
-        Parametros p = NoRetangulo(r);
-        p.nitidez = nitidez;
-        Enviar(p);
-        ID3D11ShaderResourceView* srv[] = { composta.srv.Get() };
-        Passe(psEscala.Get(), srv, 1, destino, &r);
+        const UINT dl = UINT(r.right - r.left), da = UINT(r.bottom - r.top);
+        const bool igual = dl == l && da == a; // só centralizada (tela cheia sem ampliar)
+        int f = filtro;
+        NISConfig nis{};
+        if (!igual && (dl < l || da < a)) f = PADRAO; // FSR e NIS são feitos para ampliar, não para reduzir
+        if (!igual && f == NIS && !NVScalerUpdateConfig(nis, nitidez, 0, 0, l, a, l, a, 0, 0, dl, da, dl, da))
+            f = PADRAO; // o NIS amplia até 2x
+        if (f == PADRAO)
+        {
+            Parametros p = NoRetangulo(r);
+            p.nitidez = nitidez;
+            Enviar(p);
+            ID3D11ShaderResourceView* srv[] = { composta.srv.Get() };
+            Passe(psEscala.Get(), srv, 1, destino, &r);
+        }
+        else if (igual)
+        {
+            if (nitidez <= 0.001f) Recortar(composta, r, destino);
+            else Afiar(composta, destino, r, nitidez);
+        }
+        else if (f == FSR1)
+        {
+            PrepararMeio(dl, da);
+            Parametros p = Base(0);
+            p.destino[0] = float(dl); p.destino[1] = float(da);
+            Enviar(p);
+            ID3D11ShaderResourceView* srv[] = { composta.srv.Get() };
+            const RECT todo{ 0, 0, LONG(dl), LONG(da) };
+            Passe(psEasu.Get(), srv, 1, meio.rtv.Get(), &todo);
+            if (nitidez <= 0.001f) Recortar(meio, r, destino);
+            else Afiar(meio, destino, r, nitidez);
+        }
+        else
+        {
+            PrepararMeio(dl, da);
+            CalcularNis(csNis.Get(), composta, nis, dl, da, 32, 24);
+            Recortar(meio, r, destino);
+        }
     }
 
     void DesenharCursor(ID3D11ShaderResourceView* cursor, ID3D11RenderTargetView* destino, const RECT& r)
@@ -261,6 +319,13 @@ public:
             Calcular(csFluxo.Get(), srv, 3, fluxo[n], p);
             ID3D11ShaderResourceView* sf[] = { fluxo[n].srv.Get() };
             Calcular(csFiltro.Get(), sf, 1, filtrado[n], p);
+            // a camada mais fina (só no modo Qualidade) tem 4x mais blocos: lá a troca custa caro e rende pouco
+            for (int volta = 0; n > 0 && volta < PROPAGACOES; volta++)
+            {
+                ID3D11ShaderResourceView* sp[] = { ant.luma[n].srv.Get(), atu.luma[n].srv.Get(), filtrado[n].srv.Get() };
+                Calcular(csPropaga.Get(), sp, 3, fluxo[n], p);
+                Calcular(csFiltro.Get(), sf, 1, filtrado[n], p);
+            }
         }
         ctx->GenerateMips(filtrado[ultimo].srv.Get()); // o último mipmap é o erro médio do quadro
         ID3D11ShaderResourceView* srv[] = { ant.cor.srv.Get(), atu.cor.srv.Get(), filtrado[ultimo].srv.Get(),
@@ -270,9 +335,13 @@ public:
 
 private:
     Textura fluxo[NIVEIS], filtrado[NIVEIS], intermediaria, composta;
-    ComPtr<ID3D11PixelShader> psEscala, psCursor;
+    ComPtr<ID3D11PixelShader> psEscala, psCursor, psRecorte, psEasu, psRcas;
+    Textura meio; // resultado da ampliação/nitidez do FSR e do NIS, no tamanho final
+    ComPtr<ID3D11ComputeShader> csNis, csNisNitidez;
+    ComPtr<ID3D11ShaderResourceView> coefEscala, coefNitidez;
+    ComPtr<ID3D11Buffer> cbNis;
     ComPtr<ID3D11BlendState> mistura;
-    ComPtr<ID3D11ComputeShader> csLumaCor, csLumaReduz, csFluxo, csFiltro;
+    ComPtr<ID3D11ComputeShader> csLumaCor, csLumaReduz, csFluxo, csFiltro, csPropaga;
     ComPtr<ID3D11PixelShader> psCopia, psMistura, psMovimento, psNitidez;
     ComPtr<ID3D11VertexShader> vs;
     ComPtr<ID3D11SamplerState> sampler;
@@ -375,8 +444,70 @@ private:
         Enviar(p);
         if (nitidez <= 0.001f) { Passe(s, srv, n, destino); return; }
         Passe(s, srv, n, intermediaria.rtv.Get());
+        if (filtro != PADRAO) { Afiar(intermediaria, destino, RECT{ 0, 0, LONG(l), LONG(a) }, nitidez); return; }
         ID3D11ShaderResourceView* f[] = { intermediaria.srv.Get() };
         Passe(psNitidez.Get(), f, 1, destino);
+    }
+
+    void Recortar(Textura& origem, const RECT& r, ID3D11RenderTargetView* destino)
+    {
+        Enviar(NoRetangulo(r));
+        ID3D11ShaderResourceView* srv[] = { origem.srv.Get() };
+        Passe(psRecorte.Get(), srv, 1, destino, &r);
+    }
+
+    // Só nitidez (RCAS do FSR ou NVSharpen do NIS): `origem` já está no tamanho do retângulo r
+    void Afiar(Textura& origem, ID3D11RenderTargetView* destino, const RECT& r, float nitidez)
+    {
+        if (filtro == FSR1)
+        {
+            Parametros p = NoRetangulo(r);
+            p.nitidez = nitidez;
+            Enviar(p);
+            ID3D11ShaderResourceView* srv[] = { origem.srv.Get() };
+            Passe(psRcas.Get(), srv, 1, destino, &r);
+            return;
+        }
+        NISConfig nis{};
+        NVSharpenUpdateConfig(nis, nitidez, 0, 0, origem.l, origem.a, origem.l, origem.a, 0, 0);
+        PrepararMeio(origem.l, origem.a);
+        CalcularNis(csNisNitidez.Get(), origem, nis, origem.l, origem.a, 32, 32);
+        Recortar(meio, r, destino);
+    }
+
+    void PrepararMeio(UINT ml, UINT ma)
+    {
+        if (meio.l != ml || meio.a != ma) meio = Criar(ml, ma, DXGI_FORMAT_R8G8B8A8_UNORM, true, true, 1);
+    }
+
+    ComPtr<ID3D11ShaderResourceView> Tabela(const float* valores) // coeficientes do NIS: 8 por fase, 64 fases
+    {
+        D3D11_TEXTURE2D_DESC d{}; d.Width = 2; d.Height = 64; d.MipLevels = d.ArraySize = 1;
+        d.Format = DXGI_FORMAT_R32G32B32A32_FLOAT; d.SampleDesc.Count = 1; d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA dados{ valores, 8 * sizeof(float), 0 };
+        ComPtr<ID3D11Texture2D> tex; ComPtr<ID3D11ShaderResourceView> srv;
+        Checar(dev->CreateTexture2D(&d, &dados, &tex), L"textura");
+        Checar(dev->CreateShaderResourceView(tex.Get(), nullptr, &srv), L"textura");
+        return srv;
+    }
+
+    void CalcularNis(ID3D11ComputeShader* s, Textura& origem, const NISConfig& cfg, UINT dl, UINT da, UINT bl, UINT ba)
+    {
+        D3D11_MAPPED_SUBRESOURCE m;
+        Checar(ctx->Map(cbNis.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m), L"buffer");
+        memcpy(m.pData, &cfg, sizeof cfg);
+        ctx->Unmap(cbNis.Get(), 0);
+        ID3D11Buffer* b = cbNis.Get(); ID3D11SamplerState* sm = sampler.Get(); ID3D11UnorderedAccessView* u = meio.uav.Get();
+        ID3D11ShaderResourceView* srv[] = { origem.srv.Get(), coefEscala.Get(), coefNitidez.Get() };
+        ctx->CSSetShader(s, nullptr, 0);
+        ctx->CSSetConstantBuffers(0, 1, &b);
+        ctx->CSSetSamplers(0, 1, &sm);
+        ctx->CSSetShaderResources(0, 3, srv);
+        ctx->CSSetUnorderedAccessViews(0, 1, &u, nullptr);
+        ctx->Dispatch((dl + bl - 1) / bl, (da + ba - 1) / ba, 1);
+        ID3D11ShaderResourceView* vazio[3]{}; u = nullptr;
+        ctx->CSSetShaderResources(0, 3, vazio);
+        ctx->CSSetUnorderedAccessViews(0, 1, &u, nullptr);
     }
 };
 
@@ -429,6 +560,22 @@ static void PrioridadeGpu(int classe)
 }
 
 static const int ID_ATALHO = 0x524C; // Ctrl+Alt+F9
+static const int ID_GRAVAR = 0x524D; // Ctrl+Alt+G: grava os próximos quadros reais, para diagnóstico
+
+static std::mutex mPasta;
+static std::wstring pastaGravacao;
+
+// Imagem BMP de 32 bits (de cima para baixo)
+static bool SalvarBmp(const std::wstring& caminho, const uint8_t* px, UINT passo, UINT l, UINT a)
+{
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, caminho.c_str(), L"wb") || !f) return false;
+    BITMAPINFOHEADER bi{ sizeof(BITMAPINFOHEADER), LONG(l), -LONG(a), 1, 32, BI_RGB };
+    BITMAPFILEHEADER bf{ 0x4D42, DWORD(sizeof bf + sizeof bi + size_t(l) * a * 4), 0, 0, DWORD(sizeof bf + sizeof bi) };
+    bool ok = fwrite(&bf, sizeof bf, 1, f) == 1 && fwrite(&bi, sizeof bi, 1, f) == 1;
+    for (UINT y = 0; ok && y < a; y++) ok = fwrite(px + size_t(y) * passo, 4, l, f) == l;
+    return fclose(f) == 0 && ok;
+}
 static const int HISTORICO = 5;
 
 class Motor
@@ -563,6 +710,8 @@ private:
         double posAnterior = -1; bool temPos = false;
         // medidas
         double janelaFps = 0; uint32_t nCap = 0, nSaida = 0;
+        std::vector<ComPtr<ID3D11Texture2D>> gravados; std::vector<double> horarios;
+        size_t aGravar = 0; std::wstring aviso; double avisoAte = 0;
         struct Medida { ComPtr<ID3D11Query> junto, ini, fim; bool ativa = false; } medidas[4];
         int iMedida = 0; float msGpu = 0;
 
@@ -586,6 +735,7 @@ private:
             if (ctx) { ctx->ClearState(); ctx->Flush(); }
             if (mmcss) AvRevertMmThreadCharacteristics(mmcss);
             if (atalho) UnregisterHotKey(janela, ID_ATALHO);
+            if (janela) UnregisterHotKey(janela, ID_GRAVAR);
             if (janela) DestroyWindow(janela);
             if (vez) CloseHandle(vez);
         }
@@ -678,13 +828,16 @@ private:
                 CLASSE, L"Roda Liso - Gerador de Quadros", WS_POPUP, moldura.left, moldura.top, moldura.right - moldura.left, moldura.bottom - moldura.top, nullptr, nullptr, eu, nullptr);
             if (!janela) throw ErroHR{ HRESULT_FROM_WIN32(GetLastError()), L"janela" };
             atalho = RegisterHotKey(janela, ID_ATALHO, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_F9) != 0;
+            RegisterHotKey(janela, ID_GRAVAR, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'G'); // sem tecla F: em notebook elas pedem Fn
         }
 
         void CriarSaida()
         {
             UINT l = UINT(moldura.right - moldura.left), a = UINT(moldura.bottom - moldura.top);
             const UINT jl = UINT(area.right - area.left), ja = UINT(area.bottom - area.top);
-            ampliada = UINT(imagem.right - imagem.left) > jl + 2 || UINT(imagem.bottom - imagem.top) > ja + 2;
+            // também vale quando só centraliza (jogo com a largura da tela e altura menor, ou o contrário)
+            ampliada = UINT(imagem.right - imagem.left) > jl + 2 || UINT(imagem.bottom - imagem.top) > ja + 2
+                    || imagem.left > 0 || imagem.top > 0;
             ComPtr<IDXGIDevice> dx; Checar(dev.As(&dx), L"DXGI");
             if (!cadeia)
             {
@@ -778,9 +931,76 @@ private:
                 q.numero = total;
                 MarcarTempo(q, bruto);
                 f.Close();
+                if (aGravar) Guardar(q, bruto);
                 total++; nCap++;
                 std::lock_guard<std::mutex> g(m.mStatus); m.status.capturados++;
             }
+        }
+
+        void Avisar(const std::wstring& texto) { aviso = texto; avisoAte = Agora() + 8; m.Mensagem(ATIVO, S_OK, texto); }
+
+        // Os quadros ficam na placa de vídeo enquanto grava, para não atrapalhar o ritmo; o disco fica para o fim
+        void ComecarGravacao()
+        {
+            if (aGravar || !alvoAtivo) return;
+            D3D11_TEXTURE2D_DESC d; hist[0].cor.tex->GetDesc(&d);
+            d.Usage = D3D11_USAGE_STAGING; d.BindFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ; d.MiscFlags = 0;
+            const size_t cabem = std::min<size_t>(90, (size_t(400) << 20) / (size_t(d.Width) * d.Height * 4));
+            gravados.clear(); horarios.clear();
+            for (size_t i = 0; i < cabem; i++)
+            {
+                ComPtr<ID3D11Texture2D> t;
+                if (FAILED(dev->CreateTexture2D(&d, nullptr, &t))) break;
+                gravados.push_back(t);
+            }
+            aGravar = gravados.size();
+            MessageBeep(aGravar ? MB_ICONASTERISK : MB_ICONHAND); // quem está jogando ouve que o atalho pegou
+            Avisar(aGravar ? L"Gravando quadros para diagnóstico..." : L"Sem memória para gravar.");
+            if (aGravar) MontarContador(L"GRAVANDO...");
+        }
+
+        void Guardar(const Quadro& q, double quando)
+        {
+            D3D11_TEXTURE2D_DESC a, b; q.cor.tex->GetDesc(&a); gravados[0]->GetDesc(&b);
+            if (a.Width != b.Width || a.Height != b.Height) { aGravar = 0; gravados.clear(); Avisar(L"Gravação cancelada: a janela mudou de tamanho."); return; }
+            ctx->CopyResource(gravados[horarios.size()].Get(), q.cor.tex.Get());
+            horarios.push_back(quando);
+            if (horarios.size() >= aGravar) SalvarGravacao();
+        }
+
+        void SalvarGravacao()
+        {
+            aGravar = 0;
+            std::wstring pasta; { std::lock_guard<std::mutex> g(mPasta); pasta = pastaGravacao; }
+            bool ok = !pasta.empty();
+            if (ok)
+            {
+                Mostrar(false); // salvar leva alguns segundos: melhor mostrar o jogo do que uma imagem parada
+                CreateDirectoryW(pasta.c_str(), nullptr);
+                SYSTEMTIME t; GetLocalTime(&t);
+                wchar_t nome[64];
+                swprintf_s(nome, L"\\%04d%02d%02d-%02d%02d%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+                pasta += nome;
+                CreateDirectoryW(pasta.c_str(), nullptr);
+                FILE* tempos = nullptr;
+                ok = !_wfopen_s(&tempos, (pasta + L"\\tempos.txt").c_str(), L"w") && tempos;
+                for (size_t i = 0; ok && i < horarios.size(); i++)
+                {
+                    D3D11_MAPPED_SUBRESOURCE mr{}; D3D11_TEXTURE2D_DESC d; gravados[i]->GetDesc(&d);
+                    ok = SUCCEEDED(ctx->Map(gravados[i].Get(), 0, D3D11_MAP_READ, 0, &mr));
+                    if (!ok) break;
+                    wchar_t arq[32]; swprintf_s(arq, L"\\q%03zu.bmp", i);
+                    ok = SalvarBmp(pasta + arq, static_cast<const uint8_t*>(mr.pData), mr.RowPitch, d.Width, d.Height);
+                    ctx->Unmap(gravados[i].Get(), 0);
+                    fprintf(tempos, "%zu %.6f\n", i, horarios[i] - horarios[0]);
+                }
+                if (tempos) fclose(tempos);
+            }
+            Avisar(ok ? L"Gravação salva: " + std::to_wstring(horarios.size()) + L" quadros em " + pasta
+                      : L"Não consegui salvar a gravação (verifique o espaço em disco).");
+            MessageBeep(ok ? MB_ICONASTERISK : MB_ICONHAND);
+            gravados.clear(); horarios.clear(); textoContador.clear();
+            Reiniciar();
         }
 
         // Suaviza os horários de chegada: a captura arredonda para a atualização do monitor e isso causaria trepidação
@@ -1024,6 +1244,7 @@ private:
             base = std::min(base, double(novo));
             bool gerado = t > 0 && uint64_t(base) < novo;
 
+            interp.filtro = c.filtro;
             LerMedidas();
             Medida& md = medidas[iMedida];
             bool medir = gerado && !md.ativa && md.junto && md.ini && md.fim;
@@ -1072,16 +1293,17 @@ private:
             if (dt < 1.0) return;
             float base = float(nCap / dt), sai = float(nSaida / dt);
             nCap = nSaida = 0; janelaFps = agora;
-            std::wstring msg = L"Gerador ativo. Ctrl+Alt+F9 desliga.";
+            std::wstring msg = c.multiplicador == 1 ? L"Filtro ativo. Ctrl+Alt+F9 desliga." : L"Gerador ativo. Ctrl+Alt+F9 desliga.";
             if (base < 1) msg = L"Ativo: a imagem do jogo está parada.";
             else if (c.multiplicador != 1 && base > hz * 0.97)
                 msg = L"O jogo já atinge a taxa do monitor: não há espaço para quadros novos. Limite o FPS do jogo à metade.";
-            else if (base < 24) msg = L"FPS base muito baixo: a imagem terá falhas. O ideal é o jogo manter 30 FPS ou mais.";
+            else if (c.multiplicador != 1 && base < 24) msg = L"FPS base muito baixo: a imagem terá falhas. O ideal é o jogo manter 30 FPS ou mais.";
             else if (msGpu > 1000.0 / hz * 0.6) msg = L"A GPU está sobrecarregada: use o modo Desempenho ou limite o FPS do jogo.";
             wchar_t fps[96];
             if (sai > base * 1.15f) swprintf_s(fps, L"Jogo %.0f  \u2192  Tela %.0f FPS", base, sai);
             else swprintf_s(fps, L"%.0f FPS (sem gerar)", sai);
-            MontarContador(fps);
+            MontarContador(aGravar ? std::wstring(L"GRAVANDO...") : std::wstring(fps));
+            if (Agora() < avisoAte) msg = aviso;
             { std::lock_guard<std::mutex> g(m.mStatus); m.status.fps_base = base; m.status.fps_saida = sai; }
             m.Mensagem(ATIVO, S_OK, msg);
         }
@@ -1101,6 +1323,7 @@ private:
                 while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE))
                 {
                     if (msg.message == WM_HOTKEY && msg.wParam == ID_ATALHO) { m.Mensagem(PARADO, S_OK, L"Desligado pelo atalho Ctrl+Alt+F9."); return; }
+                    if (msg.message == WM_HOTKEY && msg.wParam == ID_GRAVAR) ComecarGravacao();
                     TranslateMessage(&msg); DispatchMessageW(&msg);
                 }
                 // primeiro espera a vez na fila (uma por atualização da tela), depois olha a captura: imagem mais nova
@@ -1112,7 +1335,7 @@ private:
                 if (agora >= proxChecagem)
                 {
                     proxChecagem = agora + 0.05;
-                    if (!IsWindow(alvo)) { m.Mensagem(PARADO, S_OK, L"O jogo foi fechado; gerador desligado."); return; }
+                    if (!IsWindow(alvo)) { m.Mensagem(PARADO, S_OK, L"O jogo foi fechado; o Roda Liso desligou sozinho."); return; }
                     bool ativo = !IsIconic(alvo) && IsWindowVisible(alvo);
                     if (ativo && !c.sempre_visivel)
                     {
@@ -1159,12 +1382,20 @@ static RLConfig Normalizar(const RLConfig* c)
     r.tela_cheia = r.tela_cheia != 0; r.contador = r.contador != 0;
     r.multiplicador = std::clamp(r.multiplicador, 0, 4);
     r.modo = std::clamp(r.modo, 0, 2);
+    r.filtro = std::clamp(r.filtro, 0, 2);
     r.nitidez = std::isfinite(r.nitidez) ? std::clamp(r.nitidez, 0.0f, 1.0f) : 0.0f;
     return r;
 }
 
 // ------------------------------------------------------------------ API
-RL_API int32_t rl_versao() { return 2; }
+RL_API int32_t rl_versao() { return 4; }
+
+// Onde salvar as gravações de diagnóstico (Ctrl+Alt+G)
+RL_API void rl_pasta_gravacao(const wchar_t* pasta)
+{
+    std::lock_guard<std::mutex> g(mPasta);
+    pastaGravacao = pasta ? pasta : L"";
+}
 
 // Taxa de atualização do monitor onde a janela está (usada para escolher o limite de FPS do jogo)
 RL_API int32_t rl_hz_da_janela(HWND janela)
@@ -1235,6 +1466,46 @@ RL_API int32_t rl_interpolar_imagens(const uint8_t* ant, const uint8_t* atu, int
         ctx->CopyResource(leitura.Get(), alvo.Get());
         D3D11_MAPPED_SUBRESOURCE mp; Checar(ctx->Map(leitura.Get(), 0, D3D11_MAP_READ, 0, &mp), L"leitura");
         for (int y = 0; y < a; y++) memcpy(destino + size_t(y) * l * 4, static_cast<uint8_t*>(mp.pData) + size_t(y) * mp.RowPitch, size_t(l) * 4);
+        ctx->Unmap(leitura.Get(), 0);
+        return S_OK;
+    }
+    catch (const ErroHR& e) { return e.hr; }
+    catch (...) { return E_FAIL; }
+}
+
+// Só a ampliação/nitidez, sem gerar quadro: imagem BGRA de l x a para dl x da. Usada nos testes de qualidade.
+RL_API int32_t rl_ampliar_imagem(const uint8_t* img, int32_t l, int32_t a, int32_t dl, int32_t da, int32_t filtro,
+                                 float nitidez, int32_t software, uint8_t* destino)
+{
+    if (!img || !destino || l < 64 || a < 64 || dl < 64 || da < 64 || l > 8192 || a > 8192 || dl > 8192 || da > 8192)
+        return E_INVALIDARG;
+    try
+    {
+        ComPtr<ID3D11Device> dev; ComPtr<ID3D11DeviceContext> ctx;
+        const D3D_FEATURE_LEVEL fl[] = { D3D_FEATURE_LEVEL_11_0 };
+        Checar(D3D11CreateDevice(nullptr, software ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE, nullptr,
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT, fl, 1, D3D11_SDK_VERSION, &dev, nullptr, &ctx), L"dispositivo");
+        Interpolador ip; ip.Iniciar(dev.Get(), ctx.Get()); ip.Redimensionar(UINT(l), UINT(a));
+        ip.filtro = std::clamp(filtro, 0, 2);
+        Quadro q = ip.CriarQuadro();
+        ctx->UpdateSubresource(q.cor.tex.Get(), 0, nullptr, img, UINT(l) * 4, 0);
+        D3D11_TEXTURE2D_DESC d{}; d.Width = UINT(dl); d.Height = UINT(da); d.MipLevels = d.ArraySize = 1;
+        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1; d.BindFlags = D3D11_BIND_RENDER_TARGET;
+        ComPtr<ID3D11Texture2D> alvo, leitura; ComPtr<ID3D11RenderTargetView> rtv;
+        Checar(dev->CreateTexture2D(&d, nullptr, &alvo), L"textura");
+        Checar(dev->CreateRenderTargetView(alvo.Get(), nullptr, &rtv), L"textura");
+        d.BindFlags = 0; d.Usage = D3D11_USAGE_STAGING; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        Checar(dev->CreateTexture2D(&d, nullptr, &leitura), L"textura");
+        const float n = std::isfinite(nitidez) ? std::clamp(nitidez, 0.0f, 1.0f) : 0.0f;
+        if (dl == l && da == a) ip.DesenharReal(q, rtv.Get(), n); // mesmo caminho do gerador em cada caso
+        else
+        {
+            ip.DesenharReal(q, ip.Composta(), 0);
+            ip.Ampliar(rtv.Get(), RECT{ 0, 0, dl, da }, n);
+        }
+        ctx->CopyResource(leitura.Get(), alvo.Get());
+        D3D11_MAPPED_SUBRESOURCE mp; Checar(ctx->Map(leitura.Get(), 0, D3D11_MAP_READ, 0, &mp), L"leitura");
+        for (int y = 0; y < da; y++) memcpy(destino + size_t(y) * dl * 4, static_cast<uint8_t*>(mp.pData) + size_t(y) * mp.RowPitch, size_t(dl) * 4);
         ctx->Unmap(leitura.Get(), 0);
         return S_OK;
     }

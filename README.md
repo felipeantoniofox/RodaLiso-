@@ -144,9 +144,11 @@ jogo em janela ou janela sem bordas
 ```
 
 - **Não injeta nada no jogo** nem lê a memória dele: usa a captura oficial do Windows.
-- Multiplicador de 2x, 3x, 4x ou automático; modos Simples, Desempenho e Qualidade; nitidez própria.
+- Multiplicador de 2x, 3x, 4x ou automático; modos Simples, Desempenho e Qualidade; três níveis de nitidez.
+- **Filtro de ampliação e nitidez:** Padrão (leve), **AMD FidelityFX Super Resolution 1.0** ou **NVIDIA Image Scaling** (amplia até 2x). Os dois últimos são o código aberto original das fabricantes (licença MIT) e funcionam em placa de qualquer marca.
+- **Aba Filtros de Imagem:** liga a nitidez e a ampliação em uma janela sem gerar quadros e sem preset. Filtro e gerador usam o mesmo motor, então ligar um desliga o outro.
 - Some quando o jogo perde o foco, desliga quando ele fecha e volta sozinho se a placa de vídeo reiniciar. **Ctrl+Alt+F9** desliga a qualquer momento.
-- **Atalho:** **Alt+B** liga e desliga na janela que estiver na frente. Dá para trocar por outra combinação. O atalho usa o registro oficial do Windows: o programa não lê as outras teclas.
+- **Atalho:** **Alt+B** liga e desliga na janela que estiver na frente. Dá para trocar por outra combinação. O programa registra o atalho no Windows e consulta só as teclas dele, sem gancho de teclado.
 - **Tela cheia sem bordas:** amplia a janela do jogo para o monitor inteiro, mantendo a proporção. O mouse fica preso ao jogo enquanto a imagem está ampliada e é solto ao desligar.
 - **Contador de FPS** no canto superior esquerdo: `Jogo 30 → Tela 60 FPS`.
 - **Trava de FPS** (20, 30, 40, 45, 60, 90, outro valor ou automática pela taxa do monitor), feita pelo [RivaTuner](https://www.guru3d.com/download/rtss-rivatuner-statistics-server-download/) que o usuário instalar. Só o perfil daquele jogo muda, e é devolvido ao desligar. Diferente do gerador, o RivaTuner carrega um componente dentro do jogo; por isso o programa não trava jogos competitivos.

@@ -1,10 +1,11 @@
-"""Roda Liso - Telas das abas Performance AMD e Apps em 2º plano, e a escolha da IA do agente."""
+"""Roda Liso - Telas das abas Performance AMD e Apps em 2º plano, a escolha da IA do agente e o assistente dos tutoriais."""
 import threading
 import tkinter as tk
 import webbrowser
 from tkinter import filedialog, messagebox
 
 import amd_energia as amd
+import assistente
 import ia
 import ia_local
 import ia_nuvem
@@ -354,10 +355,19 @@ class SeletorIA(tk.Frame):
                   "segundos a cada sugestão. Em PC com 8 GB ou menos, prefira a nuvem. Se faltar RAM livre, o agente usa "
                   "o texto das regras."}
 
-    def __init__(self, master, combo_cls, botao, px, quebrar):
+    TITULO = "Quem escreve as explicações"
+    PADRAO = ia.REGRAS    # para onde volta se a chave for apagada
+    SEM_ESCOLHA = ""
+    SEM_LOCAL = "A IA local não acompanha esta cópia do programa. Escolha a nuvem ou o texto das regras."
+    TEXTO_NUVEM = (
+        "A cada sugestão, o Roda Liso vai enviar pela internet à Groq (empresa dos Estados Unidos) o nome do jogo, o "
+        "FPS, a meta, o uso da placa de vídeo e o nível sugerido. Nenhum arquivo ou dado pessoal é enviado.\n\n"
+        "Usar a IA na nuvem?")
+
+    def __init__(self, master, combo_cls, botao, px, quebrar, ao_mudar=None):
         super().__init__(master, bg="#121212")
-        self._botao, self._px = botao, px
-        tk.Label(self, text="Quem escreve as explicações", font=(tema.FONTE, 10, "bold"), fg="#ffffff",
+        self._botao, self._px, self._ao_mudar = botao, px, ao_mudar
+        tk.Label(self, text=self.TITULO, font=(tema.FONTE, 10, "bold"), fg="#ffffff",
                  bg="#121212").pack(anchor="w", pady=(0, px(6)))
         self.combo = combo_cls(self, list(self.OPCOES), fonte=(tema.FONTE, 10), altura=42)
         self.combo.pack(fill="x", pady=(0, px(6)))
@@ -367,18 +377,26 @@ class SeletorIA(tk.Frame):
         self.btn_chave = botao(self, "CHAVE DA GROQ", self.pedir_chave, cor="#4b5563")
         self._mostrar()
 
+    def _ler(self):
+        return ia.modo()
+
+    def _gravar(self, m):
+        ia.definir_modo(m)
+
     def _mostrar(self, aviso="", cor=_LARANJA):
-        m = ia.modo()
-        self.combo.set(next(n for n, v in self.OPCOES.items() if v == m))
-        self.lbl.config(text=aviso or self.EXPLICACAO[m], fg=cor if aviso else _CINZA)
+        m = self._ler()
+        self.combo.set(next((n for n, v in self.OPCOES.items() if v == m), ""))
+        self.lbl.config(text=aviso or self.EXPLICACAO.get(m, self.SEM_ESCOLHA), fg=cor if aviso else _CINZA)
         if m == ia.NUVEM:
             self.btn_chave.pack(fill="x", pady=(self._px(8), 0))
         else:
             self.btn_chave.pack_forget()
+        if self._ao_mudar:
+            self._ao_mudar()
 
     def _definir(self, m):
         try:
-            ia.definir_modo(m)
+            self._gravar(m)
         except OSError as erro:
             self._mostrar(f"Não consegui guardar a escolha: {erro}", _VERMELHO)
             return
@@ -386,10 +404,10 @@ class SeletorIA(tk.Frame):
 
     def _escolher(self):
         m = self.OPCOES[self.combo.get()]
-        if m == ia.modo():
+        if m == self._ler():
             return
         if m == ia.LOCAL and not ia_local.instalada():
-            self._mostrar("A IA local não acompanha esta cópia do programa. Escolha a nuvem ou o texto das regras.")
+            self._mostrar(self.SEM_LOCAL)
         elif m == ia.NUVEM and not ia_nuvem.chave():
             self._mostrar()
             self.pedir_chave()
@@ -398,13 +416,8 @@ class SeletorIA(tk.Frame):
         else:
             self._definir(m)
 
-    @staticmethod
-    def _concorda():
-        return messagebox.askyesno(
-            "IA na nuvem",
-            "A cada sugestão, o Roda Liso vai enviar pela internet à Groq (empresa dos Estados Unidos) o nome do jogo, o "
-            "FPS, a meta, o uso da placa de vídeo e o nível sugerido. Nenhum arquivo ou dado pessoal é enviado.\n\n"
-            "Usar a IA na nuvem?")
+    def _concorda(self):
+        return messagebox.askyesno("IA na nuvem", self.TEXTO_NUVEM)
 
     def pedir_chave(self):
         px = self._px
@@ -486,8 +499,8 @@ class SeletorIA(tk.Frame):
 
         def apagar():
             ia_nuvem.guardar_chave("")
-            if ia.modo() == ia.NUVEM:
-                self._definir(ia.REGRAS)
+            if self._ler() == ia.NUVEM:
+                self._definir(self.PADRAO)
             j.destroy()
 
         btn = self._botao(linha, "SALVAR", salvar)
@@ -500,3 +513,156 @@ class SeletorIA(tk.Frame):
         j.bind("<Return>", lambda _e: salvar())
         j.bind("<Escape>", lambda _e: j.destroy())
         self._janela_chave = j
+
+
+class SeletorAssistente(SeletorIA):
+    """Qual IA responde no assistente da aba Tutoriais (a escolha é separada da do agente)."""
+    TITULO = "Qual IA responde"
+    OPCOES = {"IA na nuvem: leve, usa internet": ia.NUVEM,
+              "IA local: sem internet, usa mais RAM": ia.LOCAL}
+    PADRAO = ""
+    SEM_ESCOLHA = ("Escolha uma opção para o assistente responder. Enquanto você não escolher, nada é enviado pela "
+                   "internet nem carregado na memória.")
+    EXPLICACAO = {
+        ia.NUVEM: "Quase não usa memória do PC. Precisa de internet e da sua chave gratuita da Groq (a mesma do agente). "
+                  "Cada pergunta que você digitar vai para a Groq.",
+        ia.LOCAL: "Funciona sem internet e a pergunta não sai do PC, mas consome mais memória RAM (cerca de 0,8 GB) "
+                  "enquanto responde e pode levar alguns segundos. Em PC com 8 GB ou menos, prefira a nuvem."}
+    SEM_LOCAL = "A IA local não acompanha esta cópia do programa. Escolha a nuvem."
+    TEXTO_NUVEM = (
+        "A cada pergunta, o Roda Liso vai enviar pela internet à Groq (empresa dos Estados Unidos) o texto que você "
+        "digitar e alguns trechos do manual do programa. Não escreva senhas nem dados pessoais. A conversa não é "
+        "gravada neste PC.\n\nUsar a IA na nuvem?")
+
+    def _ler(self):
+        return assistente.modo()
+
+    def _gravar(self, m):
+        assistente.definir_modo(m)
+
+
+class PainelAssistente(tk.Frame):
+    """Conversa com o assistente: o histórico só existe na memória e some ao fechar o programa."""
+    SUGESTOES = ("Como ligo o gerador de quadros?", "FSR 1 ou NIS: qual escolher?", "Como crio um perfil de jogo?",
+                 "Meu jogo está com pouco FPS. O que faço?")
+
+    def __init__(self, master, painel_cls, combo_cls, botao, titulo_card, px, quebrar):
+        super().__init__(master, bg="#000000")
+        self._px, self._botao = px, botao
+        self._historico = []      # [("voce"|"assistente", texto)]
+        self._espera = None       # lista que recebe a resposta da thread
+        self.lbl_aviso = None     # criado no fim; o seletor já chama _atualizar_aviso ao nascer
+        card = painel_cls(self, raio=14, padding=20)
+        card.pack(fill="x")
+        col = card.conteudo
+        titulo_card(col, "Assistente de dúvidas", "Pergunte sobre o Roda Liso ou sobre como melhorar o FPS. "
+                                                  "Ele só explica: não altera nada no seu PC.")
+        self.seletor = SeletorAssistente(col, combo_cls, botao, px, quebrar, ao_mudar=self._atualizar_aviso)
+        self.seletor.pack(fill="x", pady=(0, px(12)))
+
+        moldura = tk.Frame(col, bg="#1a1a1a")
+        moldura.pack(fill="x")
+        self.texto = tk.Text(moldura, height=11, wrap="word", font=(tema.FONTE, 10), bg="#1a1a1a", fg="#e0e0e0",
+                             relief="flat", bd=0, padx=px(12), pady=px(10), selectbackground="#2f81f7", state="disabled")
+        barra = tk.Scrollbar(moldura, command=self.texto.yview)
+        self.texto.config(yscrollcommand=barra.set)
+        barra.pack(side="right", fill="y")
+        self.texto.pack(side="left", fill="both", expand=True)
+        self.texto.tag_config("voce", foreground="#38b6ff", font=(tema.FONTE, 10, "bold"), spacing1=px(8))
+        self.texto.tag_config("ia", foreground="#e0e0e0", lmargin1=px(10), lmargin2=px(10))
+        self.texto.tag_config("aviso", foreground=_LARANJA, lmargin1=px(10), lmargin2=px(10))
+        self.texto.tag_config("suave", foreground=_CINZA)
+        self._escrever("Olá! Escolha a IA acima e faça sua pergunta, ou clique em uma sugestão.", "suave")
+
+        linha_sug = tk.Frame(col, bg="#121212")
+        linha_sug.pack(fill="x", pady=(px(10), px(6)))
+        for i, s in enumerate(self.SUGESTOES):
+            botao(linha_sug, s, lambda s=s: self.enviar(s), cor="#4b5563").grid(
+                row=i // 2, column=i % 2, sticky="ew", padx=(0 if i % 2 == 0 else px(6), 0), pady=(0, px(6)))
+        for c in (0, 1):
+            linha_sug.grid_columnconfigure(c, weight=1, uniform="sugestoes")
+
+        linha = tk.Frame(col, bg="#121212")
+        linha.pack(fill="x", pady=(px(4), px(6)))
+        self.campo = tk.Entry(linha, font=(tema.FONTE, 11), bg="#1a1a1a", fg="#ffffff", insertbackground="#ffffff",
+                              relief="flat")
+        self.campo.pack(side="left", fill="x", expand=True, ipady=px(8))
+        self.campo.bind("<Return>", lambda _e: self.enviar())
+        self.btn_enviar = botao(linha, "ENVIAR", self.enviar)
+        self.btn_enviar.pack(side="left", padx=(px(8), 0))
+        botao(linha, "LIMPAR", self.limpar, cor="#4b5563").pack(side="left", padx=(px(8), 0))
+        self.lbl_aviso = tk.Label(col, font=(tema.FONTE, 9), fg=_CINZA, bg="#121212", anchor="w", justify="left")
+        quebrar(self.lbl_aviso).pack(fill="x")
+        self._atualizar_aviso()
+
+    def _atualizar_aviso(self):
+        if self.lbl_aviso is None:
+            return
+        m = assistente.modo()
+        self.lbl_aviso.config(text={
+            ia.NUVEM: "Sua pergunta é enviada à Groq pela internet. Não escreva senhas nem dados pessoais. A conversa não "
+                      "é gravada neste PC.",
+            ia.LOCAL: "A pergunta fica no seu PC. A conversa não é gravada e some ao fechar o programa."}.get(m, ""))
+
+    def _escrever(self, texto, estilo):
+        self.texto.config(state="normal")
+        self.texto.insert("end", texto + "\n", estilo)
+        self.texto.config(state="disabled")
+        self.texto.see("end")
+
+    def limpar(self):
+        if self._espera is not None:
+            return  # há uma resposta a caminho
+        self._historico.clear()
+        self.texto.config(state="normal")
+        self.texto.delete("1.0", "end")
+        self.texto.config(state="disabled")
+        self._escrever("Conversa apagada. Pode perguntar de novo.", "suave")
+
+    def enviar(self, pergunta=None):
+        if self._espera is not None:
+            return
+        pergunta = " ".join((pergunta if pergunta is not None else self.campo.get()).split())[:assistente.MAX_PERGUNTA]
+        if not pergunta:
+            return
+        escolha = assistente.modo()
+        if not escolha:
+            self._escrever("Escolha acima qual IA vai responder: na nuvem ou local.", "aviso")
+            return
+        self.campo.delete(0, "end")
+        self._escrever("Você: " + pergunta, "voce")
+        self._escrever("Pensando...", "suave")
+        espera = self._espera = []
+        historico = list(self._historico)
+
+        def trabalho():
+            try:
+                espera.append((True, assistente.perguntar(pergunta, historico, escolha)))
+            except assistente.ErroAssistente as e:
+                espera.append((False, str(e)))
+            except Exception as e:  # a conversa nunca pode derrubar o programa
+                espera.append((False, f"Não consegui responder ({type(e).__name__})."))
+
+        threading.Thread(target=trabalho, daemon=True, name="assistente").start()
+        self.btn_enviar.config(state="disabled")
+        self._acompanhar(pergunta)
+
+    def _acompanhar(self, pergunta):
+        if not self.winfo_exists():
+            return
+        if not self._espera:
+            self.after(150, self._acompanhar, pergunta)
+            return
+        ok, texto = self._espera[0]
+        self._espera = None
+        self.texto.config(state="normal")
+        self.texto.delete("end-2l", "end-1c")   # apaga "Pensando..."
+        self.texto.config(state="disabled")
+        if ok:
+            self._historico += [("voce", pergunta), ("assistente", texto)]
+            self._historico = self._historico[-2 * assistente.MENSAGENS_DE_HISTORICO:]
+            self._escrever(texto, "ia")
+            self._escrever(ia.ASSINATURA[assistente.modo()] if assistente.modo() in ia.ASSINATURA else "", "suave")
+        else:
+            self._escrever(texto, "aviso")
+        self.btn_enviar.config(state="normal")

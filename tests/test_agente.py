@@ -12,10 +12,12 @@ JOGO = "The Witcher 3 2015"
 
 @pytest.fixture(autouse=True)
 def ambiente(monkeypatch):
-    for v in ("USAR_FSR_1", "RODALISO_MONITOR_ATIVO"):
+    for v in ("USAR_FILTRO_IMAGEM", "FILTRO_IMAGEM", "NITIDEZ_IMAGEM", "FILTRO_TELA_CHEIA", "RODALISO_MONITOR_ATIVO"):
         monkeypatch.delenv(v, raising=False)
     monkeypatch.setattr(agent.ia, "modo", lambda: agent.ia.REGRAS)
     agent._avisados_no_minimo.clear()
+    agent.automacao_jogos.desarmar("agente")
+    agent.automacao_jogos.para_desligar()
 
 
 @pytest.fixture
@@ -51,6 +53,35 @@ def test_nunca_sugere_nivel_igual_ou_mais_pesado():
 def test_aplica_so_depois_do_sim(agente, cena):
     r = agente.invoke(_telemetria())
     assert cena.aplicados == [(JOGO, NIVEIS[1])] and r["aplicado"] and cena.reabertos == ["C:\\jogo.exe"]
+
+
+def test_sem_filtro_marcado_nada_e_armado(agente, cena):
+    r = agente.invoke(_telemetria())
+    assert agent.automacao_jogos.estado("agente") == "" and "filtro de imagem" not in r["status_final"]
+
+
+def test_filtro_marcado_fica_armado_para_quando_o_jogo_abrir(agente, cena, monkeypatch):
+    monkeypatch.setenv("USAR_FILTRO_IMAGEM", "True")
+    monkeypatch.setenv("FILTRO_IMAGEM", "2")
+    monkeypatch.setenv("NITIDEZ_IMAGEM", "0.85")
+    monkeypatch.setenv("FILTRO_TELA_CHEIA", "True")
+    r = agente.invoke(_telemetria())
+    (a,) = agent.automacao_jogos.armados()
+    assert (a["origem"], a["jogo"], a["filtro"], a["nitidez"], a["tela_cheia"]) == ("agente", JOGO, 2, 0.85, True)
+    assert "witcher3.exe" in a["exes"] and "liga quando o jogo abrir" in r["status_final"]
+
+
+def test_filtro_nao_e_armado_se_o_usuario_recusou(agente, cena, monkeypatch):
+    monkeypatch.setenv("USAR_FILTRO_IMAGEM", "True")
+    cena.resposta = False
+    agente.invoke(_telemetria())
+    assert agent.automacao_jogos.armados() == []
+
+
+def test_valor_estranho_no_ambiente_nao_arma_nem_quebra(monkeypatch):
+    monkeypatch.setenv("USAR_FILTRO_IMAGEM", "True")
+    monkeypatch.setenv("FILTRO_IMAGEM", "abc")
+    assert agent._armar_filtro_de_imagem(JOGO) == "" and agent.automacao_jogos.armados() == []
 
 
 def test_recusa_nao_altera_nada(agente, cena):

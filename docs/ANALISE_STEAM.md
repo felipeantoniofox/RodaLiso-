@@ -1,6 +1,6 @@
 # Roda Liso: direitos autorais e publicação na Steam
 
-Análise técnica de 13/12/2026. Não é parecer jurídico: antes de vender, confirme os pontos de licença com um advogado.
+Análise técnica de 13/12/2026, revisada em 17/12/2026 (perfis de jogo, filtros automáticos e assistente de IA). Não é parecer jurídico: antes de vender, confirme os pontos de licença com um advogado.
 
 ## Faça primeiro
 
@@ -41,7 +41,9 @@ PresentMon (MIT), AMD FidelityFX CAS e FSR 1 (MIT), NVIDIA Image Scaling (MIT), 
 | Trava de FPS (RivaTuner) | Médio | O programa não distribui o RivaTuner: só grava o limite no perfil do jogo que o usuário escolheu e devolve depois; não trava jogos competitivos | O RivaTuner injeta no jogo. Dizer na página da loja que a trava depende dele |
 | Otimizador de SO | Médio | Nada é desinstalado: tudo é desativado, com aviso, backup e reversão testada | Ainda mexe em serviços e políticas do Windows; a decisão final é da Valve |
 | Agente de IA | Baixo a médio | Regras decidem; IA opcional, local ou na nuvem, desligada por padrão. Na nuvem, a chave é do usuário, com aviso do que é enviado | Declarar a IA (abaixo) |
-| Nitidez por ReShade | Médio | CS 2 bloqueado; sem download na versão publicada | A nitidez do gerador já cobre essa função |
+| Nitidez por ReShade | Médio | **Saiu da interface em 17/12/2026**: o Agente de IA e o Empurrãozinho usam FSR 1 / NIS do próprio programa. O arquivo `nitidez.py` não é mais usado | Pode ser apagado do projeto |
+| Perfis de jogo e filtro automático | Baixo | O vigia compara os processos em execução só com os nomes que o usuário cadastrou (perfis e filtros pedidos) e não guarda nem mostra os demais; sem lista, não consulta nada. Nada liga sem o usuário responder Sim (perfis) ou pedir o filtro | Dizer na página da loja que o programa confere o nome dos processos |
+| Assistente de IA (aba Tutoriais) | Médio | Só devolve texto: não executa nada; escolha obrigatória entre nuvem e local (nada é enviado antes); instrução de sistema limita o assunto e proíbe pedir senha, chave ou dados pessoais; conversa só na memória | Declarar na pesquisa de conteúdo (abaixo) e resolver o ponto dos termos da Groq |
 | Fechar programas | Baixo a médio | Desligado por padrão, lista permitida escolhida pelo usuário; nunca fecha a Steam | - |
 | Performance AMD | **Alto** | Pedido de até 50% no consumo e 20% no clock, sem passar do teto da BIOS; retirada a 90 °C, aviso e confirmação, nada permanente no processador; o driver é instalado pelo usuário | Muda limites do hardware e depende de um driver externo: **pergunte à Valve antes** ou lance sem a aba. Testar em mais notebooks |
 
@@ -49,7 +51,11 @@ PresentMon (MIT), AMD FidelityFX CAS e FSR 1 (MIT), NVIDIA Image Scaling (MIT), 
 
 A Steam pede para declarar IA que gera conteúdo durante o uso e descrever as proteções ([pesquisa de conteúdo](https://partner.steamgames.com/doc/gettingstarted/contentsurvey)). Texto sugerido para o formulário:
 
-> O programa pode exibir uma frase, gerada por um modelo de linguagem, que explica uma recomendação de configuração gráfica. A recomendação é decidida por regras fixas, não pela IA. A IA não executa ações, não recebe texto do usuário e recebe apenas nome do jogo, FPS, uso da GPU e o texto montado pelas regras. O usuário escolhe entre um modelo no próprio computador, sem internet, e um serviço na nuvem (Groq), com a chave dele e aviso prévio. A resposta tem no máximo 260 caracteres e é descartada se trouxer números novos, promessas ou outro idioma. O recurso é opcional e vem desligado.
+> O programa usa um modelo de linguagem em dois recursos opcionais, ambos desligados por padrão. (1) O agente pode exibir uma frase que explica uma recomendação de configuração gráfica: a recomendação é decidida por regras fixas; a IA só recebe nome do jogo, FPS, uso da GPU e o texto das regras, e a resposta (até 260 caracteres) é descartada se trouxer números novos, promessas ou outro idioma. (2) Um assistente de dúvidas responde, em texto, perguntas digitadas pelo usuário sobre o programa e sobre desempenho de jogos. Ele recebe a pergunta, as últimas trocas da conversa e trechos do manual do programa; só devolve texto, não executa ações nem altera arquivos ou configurações, e a instrução que recebe limita o assunto ao programa e ao desempenho de jogos, manda usar só o manual, proíbe pedir senhas, chaves ou dados pessoais e recusa outros assuntos. A resposta é limpa e limitada a 1500 caracteres, e a conversa não é gravada. Nos dois recursos o usuário escolhe entre um modelo no próprio computador, sem internet, e um serviço na nuvem (Groq), com a chave dele e aviso prévio do que é enviado. É conteúdo gerado durante o uso, mas é texto de ajuda do aplicativo, não conteúdo de jogo.
+
+**O que a Steam diz (página lida em 17/12/2026).** A seção de IA da pesquisa de conteúdo trata de "conteúdo que acompanha o seu jogo e é consumido por jogadores". Conteúdo gerado enquanto o programa roda (*Live-Generated*) exige descrever as proteções ("guardrails") contra conteúdo ilegal; o texto não pede botão de denúncia dentro do app nem dá formato para as proteções. Também não diz com clareza se IA usada só em ferramentas ou no desenvolvimento precisa ser declarada: o assistente é um recurso do próprio produto, então **declare-o**, e pergunte ao suporte do Steamworks se o caso de um aplicativo de ferramentas exige algo a mais. A página não traz data de revisão: releia no dia do envio.
+
+**Termos da Groq (lidos em 17/12/2026) — ponto em aberto.** O [Acordo de Serviços da Groq](https://console.groq.com/docs/legal/services-agreement) (modificado em 22/06/2026) não fala de aplicativos de terceiros em que cada usuário põe a própria chave, então não dá para afirmar que isso é permitido nem proibido. Pontos que pesam: os serviços "não são para uso do consumidor"; é exigido ter 18 anos ou mais; o cliente não pode revender, alugar nem transferir a conta; e a chave é de responsabilidade de quem a criou. Pontos a favor: a Groq se compromete a não usar as entradas e saídas para treinar modelos. Como o app é para jogadores (muitos menores de 18) e a nuvem é opcional, recomendo: (1) escrever à Groq perguntando se esse uso é aceito; (2) na tela da chave e na página da loja, dizer que a chave é do próprio usuário, que a Groq exige 18 anos e que a opção é opcional; (3) se a resposta for não, publicar só com a IA local e o texto das regras.
 
 **Nunca publique com a sua chave dentro.** Qualquer pessoa consegue extrair a chave do programa e gastar o seu limite. O pacote não leva o `api.env`, e o `--autoteste` confere isso. Cada jogador usa a chave gratuita dele; confirme os termos da Groq antes de lançar e informe na página da loja que a opção depende de um serviço externo.
 
@@ -58,6 +64,10 @@ A IA local só aparece se a pasta `ia/` existir ao gerar o programa (cerca de 63
 ## Antes de enviar
 
 - [ ] Chave antiga revogada e repositório limpo
+- [ ] Groq consultada sobre o uso da chave do próprio usuário em um app de terceiros (ver acima)
+- [ ] Pesquisa de conteúdo da Steam: IA declarada (agente e assistente) e suporte consultado sobre aplicativos de ferramentas
+- [ ] Marca "Roda Liso": consulta de disponibilidade no INPI (gratuita para busca) antes de lançar
+- [ ] `RodaLiso_Introducao (1).pdf` na raiz do repositório público: confirme que o conteúdo e as imagens são seus
 - [ ] Nenhum `api.env` dentro da pasta `dist/RodaLiso`
 - [ ] Logotipo e ícone de autoria confirmada
 - [ ] Cada nível de preset testado em cada jogo

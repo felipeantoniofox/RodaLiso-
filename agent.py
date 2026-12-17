@@ -14,7 +14,7 @@ from typing import Optional, TypedDict
 import ia
 import presets_motor
 from confirmacao import abrir_janela_confirmacao, avisar
-from nitidez import aplicar_nitidez
+import automacao_jogos
 from presets_jogos import JOGOS, NIVEIS
 from tools import aplicar_preset_por_nivel, reabrir_jogo
 
@@ -99,14 +99,27 @@ def node_notificar_windows(state: RodalisoState) -> dict:
     return {"aprovado": aprovado, "status_final": "" if aprovado else "Sugestão recusada: nada foi alterado."}
 
 
+def _armar_filtro_de_imagem(jogo: str) -> str:
+    """Se o usuário marcou o filtro de imagem na aba do agente, pede para ligá-lo quando o jogo abrir de novo.
+    Quem liga é o Gerador de Quadros (automacao_jogos.py); aqui só fica o pedido."""
+    if os.environ.get("USAR_FILTRO_IMAGEM", "False") != "True" or jogo not in JOGOS:
+        return ""
+    try:
+        filtro = int(os.environ.get("FILTRO_IMAGEM", "1"))
+        nitidez = float(os.environ.get("NITIDEZ_IMAGEM", "0.55"))
+    except ValueError:
+        return ""
+    automacao_jogos.armar("agente", jogo, JOGOS[jogo]["processos"], filtro, nitidez,
+                          os.environ.get("FILTRO_TELA_CHEIA", "False") == "True")
+    return " O filtro de imagem liga quando o jogo abrir."
+
+
 def node_executar_mudancas(state: RodalisoState) -> dict:
     if _agente_pausado():  # pausou com a janela aberta: não altera nada
         return {"aplicado": False, "status_final": "Agente pausado: nenhuma alteração foi feita."}
     r = state["recomendacao"]
     sucesso, mensagem, exe = aplicar_preset_por_nivel(r["jogo"], r["nivel_preset"])
-    # o jogo já foi fechado, então o ReShade.ini pode ser alterado com segurança
-    if sucesso and os.environ.get("USAR_FSR_1", "False") == "True":
-        mensagem += " " + aplicar_nitidez(r["jogo"], os.environ.get("FSR_SHARPNESS", "Média (Padrão)"))[1]
+    mensagem += _armar_filtro_de_imagem(r["jogo"])
     if exe:  # reabre mesmo se o preset falhou: foi o Roda Liso que fechou o jogo
         mensagem += " " + reabrir_jogo(r["jogo"], exe)
     return {"aplicado": sucesso, "status_final": mensagem}

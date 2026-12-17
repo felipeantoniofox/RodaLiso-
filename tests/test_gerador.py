@@ -150,6 +150,19 @@ def test_fsr_e_nis_dao_mais_nitidez_que_o_padrao():
     assert fsr > padrao and nis > padrao
 
 
+def test_fsr_extremo_afia_bem_mais_que_o_alto_sem_estourar_a_imagem():
+    l, a = 128, 96
+    borrada = GERADOR.ampliar(_listras(64, 64), 64, 64, l, a, 0, 0.0, software=True)
+    alto, extremo = (GERADOR.ampliar(borrada, l, a, l, a, 1, n, software=True) for n in (gq.NITIDEZ["Alta"], gq.NITIDEZ["Extremo"]))
+    assert _detalhe(extremo, l, a) > _detalhe(alto, l, a) * 1.2
+    assert all(extremo[i + 3] == 255 for i in range(0, len(extremo), 4))  # continua opaca
+
+
+def test_extremo_existe_em_todas_as_listas_de_nitidez():
+    assert gq.NITIDEZ["Extremo"] == 1.0 and gq.NITIDEZ_DO_FILTRO["Extremo"] == 1.0
+    assert list(gq.NITIDEZ)[-1] == "Extremo"
+
+
 def test_nis_alem_de_2x_usa_o_padrao():
     origem = _listras(64, 64)
     assert (GERADOR.ampliar(origem, 64, 64, 192, 192, 2, 0.5, software=True)

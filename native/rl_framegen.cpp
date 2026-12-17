@@ -147,6 +147,7 @@ struct Textura
     UINT l = 0, a = 0;
 };
 
+static const float NITIDEZ_EXTREMA = 0.95f; // nível "Extremo" da interface (1.0): o FSR afia em dois passes
 static const int NIVEIS = 5; // 1/2, 1/4, 1/8, 1/16, 1/32
 static const int PROPAGACOES = 2; // voltas de troca de vetores entre blocos vizinhos
 
@@ -337,6 +338,7 @@ private:
     Textura fluxo[NIVEIS], filtrado[NIVEIS], intermediaria, composta;
     ComPtr<ID3D11PixelShader> psEscala, psCursor, psRecorte, psEasu, psRcas;
     Textura meio; // resultado da ampliação/nitidez do FSR e do NIS, no tamanho final
+    Textura extra; // passe intermediário do FSR no nível Extremo
     ComPtr<ID3D11ComputeShader> csNis, csNisNitidez;
     ComPtr<ID3D11ShaderResourceView> coefEscala, coefNitidez;
     ComPtr<ID3D11Buffer> cbNis;
@@ -461,10 +463,21 @@ private:
     {
         if (filtro == FSR1)
         {
+            ID3D11ShaderResourceView* srv[] = { origem.srv.Get() };
+            if (nitidez >= NITIDEZ_EXTREMA)
+            {
+                // Extremo: o RCAS já está no máximo que a AMD considera natural; aqui ele passa duas vezes
+                if (extra.l != origem.l || extra.a != origem.a) extra = Criar(origem.l, origem.a, DXGI_FORMAT_R8G8B8A8_UNORM, false, true, 1);
+                const RECT todo{ 0, 0, LONG(origem.l), LONG(origem.a) };
+                Parametros p1 = NoRetangulo(todo);
+                p1.nitidez = 1.0f;
+                Enviar(p1);
+                Passe(psRcas.Get(), srv, 1, extra.rtv.Get(), &todo);
+                srv[0] = extra.srv.Get();
+            }
             Parametros p = NoRetangulo(r);
             p.nitidez = nitidez;
             Enviar(p);
-            ID3D11ShaderResourceView* srv[] = { origem.srv.Get() };
             Passe(psRcas.Get(), srv, 1, destino, &r);
             return;
         }

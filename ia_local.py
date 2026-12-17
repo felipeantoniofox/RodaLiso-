@@ -18,6 +18,7 @@ from caminhos import dado, recurso
 EXECUTAVEL = ("ia", "llama-completion.exe")
 MODELO = ("ia", "modelo.gguf")
 TEMPO_MAXIMO_S = 25
+TEMPO_CONVERSA_S = 120    # a conversa gera mais texto: em PC fraco leva dezenas de segundos
 FOLGA_MB = 500            # memória livre exigida além do tamanho do modelo
 INSTRUCAO = "Você reescreve avisos para jogadores em português do Brasil, com linguagem simples e direta."
 PEDIDO = ("Reescreva em uma única frase curta e amigável, sem acrescentar nenhuma informação e sem mudar os "
@@ -42,6 +43,49 @@ def conferir(texto: str, original: str) -> str:
     if any((t in texto.lower()) != (t in original.lower()) for t in ("processador", "placa de vídeo", "melhor")):
         return ""  # trocou a peça ("processo" por "processador") ou o sentido ("melhora a imagem")
     return texto
+
+
+class ErroLocal(RuntimeError):
+    """Mensagem pronta para mostrar ao usuário."""
+
+
+def _rodar(prompt: str, tokens: int, contexto: int, tempo: int) -> str:
+    """Executa a IA local uma vez e devolve o texto bruto. ErroLocal se não der."""
+    if not instalada():
+        raise ErroLocal("A IA local não acompanha esta cópia do programa.")
+    modelo = recurso(*MODELO)
+    if psutil.virtual_memory().available < os.path.getsize(modelo) + FOLGA_MB * 1024 ** 2:
+        raise ErroLocal("Falta memória livre para a IA local agora. Feche programas ou use a IA na nuvem.")
+    entrada = dado("ia_assistente.txt")  # a pergunta só passa por este arquivo, apagado logo depois
+    threads = max(1, min(4, (psutil.cpu_count(logical=False) or 2) // 2))
+    try:
+        with open(entrada, "w", encoding="utf-8", newline="\n") as f:
+            f.write(prompt)
+        r = subprocess.run(
+            [recurso(*EXECUTAVEL), "-m", modelo, "-f", entrada, "-n", str(tokens), "-c", str(contexto), "-t",
+             str(threads), "--temp", "0.3", "--seed", "1", "--no-display-prompt", "--simple-io", "-no-cnv"],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=tempo,
+            creationflags=subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+    except subprocess.TimeoutExpired:
+        raise ErroLocal("A IA local demorou demais. Tente uma pergunta mais curta ou use a IA na nuvem.") from None
+    except (OSError, subprocess.SubprocessError):
+        raise ErroLocal("Não consegui executar a IA local.") from None
+    finally:
+        if os.path.exists(entrada):
+            os.remove(entrada)
+    if r.returncode != 0:
+        raise ErroLocal("A IA local terminou com erro.")
+    return r.stdout.decode("utf-8", "replace")
+
+
+def conversar(instrucao: str, mensagens: list) -> str:
+    """Resposta da IA local a uma conversa do assistente (aba Tutoriais). Levanta ErroLocal se não der."""
+    prompt = f"<|im_start|>system\n{instrucao}<|im_end|>\n"
+    for m in mensagens:
+        papel = "assistant" if m["role"] == "assistant" else "user"
+        prompt += f"<|im_start|>{papel}\n{m['content']}<|im_end|>\n"
+    prompt += "<|im_start|>assistant\n<think>\n\n</think>\n\n"
+    return _rodar(prompt, 260, 2048, TEMPO_CONVERSA_S)
 
 
 def explicar(original: str) -> str:

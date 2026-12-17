@@ -35,7 +35,7 @@ O **Roda Liso** é uma aplicação gráfica para Windows, desenvolvida principal
 - **Agente de IA** que analisa déficit de desempenho, explica recomendações e solicita aprovação.
 - **Presets gráficos em 6 níveis**, criados a partir do arquivo do jogo instalado no PC do usuário, com backup e reversão.
 - **Gerador de quadros** próprio (motor em C++), que funciona por cima do jogo sem alterá-lo.
-- Filtro de **nitidez CAS** via **ReShade**, com intensidades selecionáveis.
+- Filtros de imagem **AMD FSR 1** e **NVIDIA NIS**, com níveis de nitidez, em quatro abas.
 - Sugestões de liberação de recursos quando CPU ou RAM estão sob alta utilização.
 - Painel de **otimizações do Windows**, com inspeção de estado, backups e reversão quando possível.
 - Interface ajustável, com **tema claro/escuro** e atenção a escalas de DPI.
@@ -64,9 +64,11 @@ Alguns apps, como Chrome e Opera GX, continuam na memória depois que a janela �
 
 Funciona enquanto o Roda Liso estiver aberto.
 
-### 2. Central de tutoriais
+### 2. Central de tutoriais e assistente de IA
 
-Reúne acesso a conteúdos sobre:
+A aba tem um **assistente de dúvidas**: pergunte sobre o programa ou sobre como melhorar o FPS e escolha quem responde, **IA na nuvem** (Groq, com a chave gratuita do próprio usuário) ou **IA local** (sem internet). Ele só explica: não executa nada no PC. Sem escolha feita, nada é enviado. A conversa não é gravada.
+
+A central reúne acesso a conteúdos sobre:
 
 - Limpeza de sistema e *debloat*;
 - *Undervolt* e gerenciamento térmico;
@@ -144,8 +146,9 @@ jogo em janela ou janela sem bordas
 ```
 
 - **Não injeta nada no jogo** nem lê a memória dele: usa a captura oficial do Windows.
-- Multiplicador de 2x, 3x, 4x ou automático; modos Simples, Desempenho e Qualidade; três níveis de nitidez.
+- Multiplicador de 2x, 3x, 4x ou automático; modos Simples, Desempenho e Qualidade; quatro níveis de nitidez, o último chamado Extremo.
 - **Filtro de ampliação e nitidez:** Padrão (leve), **AMD FidelityFX Super Resolution 1.0** ou **NVIDIA Image Scaling** (amplia até 2x). Os dois últimos são o código aberto original das fabricantes (licença MIT) e funcionam em placa de qualquer marca.
+- **Perfis de jogo:** guarde as opções do gerador com o nome do programa do jogo (por exemplo `iw5mp.exe`). Com o Roda Liso aberto, quando o jogo iniciar o programa pergunta se deve aplicar o perfil e ligar o gerador. O vigia só compara os nomes cadastrados por você.
 - **Aba Filtros de Imagem:** liga a nitidez e a ampliação em uma janela sem gerar quadros e sem preset. Filtro e gerador usam o mesmo motor, então ligar um desliga o outro.
 - Some quando o jogo perde o foco, desliga quando ele fecha e volta sozinho se a placa de vídeo reiniciar. **Ctrl+Alt+F9** desliga a qualquer momento.
 - **Atalho:** **Alt+B** liga e desliga na janela que estiver na frente. Dá para trocar por outra combinação. O programa registra o atalho no Windows e consulta só as teclas dele, sem gancho de teclado.
@@ -225,28 +228,18 @@ O módulo `otimizador_recursos.py` observa níveis elevados de uso e pode recome
 
 > O fechamento pode causar perda de conteúdo não salvo. A lista de aplicações candidatas não implica que todas serão encerradas a cada execução.
 
-### 9. Nitidez com ReShade / CAS
+### 9. Filtros de imagem (FSR 1 e NIS) em quatro lugares
 
-O arquivo `nitidez.py` fornece um **shader de nitidez adaptativa ao contraste**, com integração ao **ReShade**.
+Nitidez e ampliação com **Padrão (leve)**, **AMD FSR 1** ou **NVIDIA NIS** e quatro níveis de nitidez (Baixa, Média, Alta e Extremo; no FSR 1 o Extremo aplica o realce duas vezes, para quem quer mais efeito, e pode mostrar halos), com as mesmas opções em quatro abas:
 
-| Intensidade | Valor configurado |
-|---|---:|
-| Baixa (Suave) | `0.30` |
-| Média (Padrão) | `0.50` |
-| Alta (Nítida) | `0.70` |
-| Máxima (Agressiva) | `0.90` |
+| Aba | Como o filtro é usado |
+|---|---|
+| Filtros de Imagem | Liga em qualquer janela, sem gerar quadros e sem preset |
+| Gerador de Quadros | Junto com a geração de quadros |
+| Agente de IA | Marque *Ligar o filtro junto com o preset sugerido pelo agente*, ou use APLICAR FILTRO: o filtro liga sozinho quando o jogo abrir |
+| Empurrãozinho | Igual ao agente, junto com APLICAR PRESET ou com APLICAR FILTRO |
 
-O módulo pode localizar pastas de jogos, reconhecer instalações do ReShade, instalar o efeito local, criar o preset `RodaLiso_Nitidez.ini`, configurar a seleção do preset e restaurar a configuração anterior.
-
-**Limites de compatibilidade:**
-
-- Na versão publicada, o programa **abre o site oficial do ReShade** em vez de baixar os arquivos. O download automático existe só rodando pelo código-fonte.
-- A nitidez do **Gerador de Quadros** não precisa do ReShade.
-- Jogos configurados para **Vulkan** podem exigir instalação manual do ReShade.
-- O **CS 2 é bloqueado** pelo código de nitidez por precaução com mecanismos anticheat.
-- Para **GTA V**, o código alerta para uso apenas no **modo história**.
-
-> **CAS ≠ FSR completo.** Este recurso aplica **nitidez por pós-processamento**, da família de algoritmos de nitidez associados ao FidelityFX. **Não implementa a etapa de upscaling espacial EASU do FSR 1.0.**
+Nas abas Agente de IA e Empurrãozinho o pedido vale enquanto o Roda Liso estiver aberto (não é gravado); quem liga o filtro é o motor do Gerador de Quadros, então só um dos dois fica ligado por vez. O antigo filtro por ReShade saiu da interface; o arquivo `nitidez.py` não é mais usado.
 
 ### 10. Otimizador de sistema operacional
 
@@ -467,7 +460,7 @@ O resultado é a pasta `dist/RodaLiso`. Antes de publicar, leia [docs/ANALISE_ST
 1. Abra a aba **Agente de IA**.
 2. Selecione um jogo cadastrado e o nível de nitidez.
 3. Utilize o controle de aplicação do filtro.
-4. Se o ReShade não estiver na pasta do jogo, o programa oferece abrir o site oficial.
+4. (Legado) O antigo filtro por ReShade não aparece mais na interface.
 5. Para desfazer, use a opção de remoção do filtro.
 
 **Atenção:** efeitos que se integram ao renderizador podem ser incompatíveis com jogos online, anticheats ou outros injetores. O projeto bloqueia CS 2 para esse recurso.
@@ -507,7 +500,9 @@ O resultado é a pasta `dist/RodaLiso`. Antes de publicar, leia [docs/ANALISE_ST
 | `gerador_quadros.py` | Tela do gerador e ponte com a DLL. | `rl_framegen.dll` (código em `native/`) e `atalho.py`. |
 | `atalho.py` | Registra o atalho escolhido e a janela para trocá-lo. | Windows (`RegisterHotKey`). |
 | `caminhos.py` | Separa os arquivos do programa dos dados do usuário. | Todos os módulos. |
-| `nitidez.py` | Configura o filtro CAS e gerencia a integração com ReShade. | ReShade e shaders. |
+| `nitidez.py` | Legado: filtro CAS por ReShade, sem uso na interface atual. | ReShade e shaders. |
+| `automacao_jogos.py`, `perfis_jogo.py`, `filtros_ui.py` | Vigia de processos, perfis de jogo e bloco de filtro das abas. | psutil, `gerador_quadros.py`. |
+| `assistente.py` | Assistente de dúvidas da aba Tutoriais (manual, conversa, limpeza da resposta). | `ia_nuvem.py`, `ia_local.py`. |
 | `otimizador_so.py` | Aplica e reverte ajustes do sistema operacional. | Registro, serviços e PowerShell. |
 | `amd_energia.py` | Lê e ajusta o processador, com vigilância de temperatura. | PawnIO. |
 | `segundo_plano.py` | Encerra apps escolhidos que ficaram sem janela. | `psutil` e janelas do Windows. |
@@ -575,7 +570,7 @@ RodaLiso-/
 ├── confirmacao.py             # Confirmação nativa do Windows
 ├── otimizador_recursos.py     # Sugestões de liberação de CPU/RAM
 ├── otimizador_so.py           # Painel de ajustes do Windows
-├── nitidez.py                 # ReShade e nitidez CAS
+├── nitidez.py                 # legado (ReShade), sem uso na interface
 ├── tema.py                    # Temas, estilos e componentes da interface
 ├── caminhos.py                # Pasta do programa x pasta de dados do usuário
 ├── PresentMon.exe             # Ferramenta da Intel (MIT)
@@ -684,9 +679,9 @@ O fluxo de aplicação de presets possui uma etapa de confirmação antes das al
 </details>
 
 <details>
-<summary><strong>O filtro CAS é o FSR 1.0 completo?</strong></summary>
+<summary><strong>O programa tem o FSR 1.0 completo?</strong></summary>
 
-Não. Ele realiza nitidez pós-processada e não implementa, sozinho, a ampliação de resolução (upscaling) do FSR 1.0.
+Sim: o código aberto original da AMD (EASU e RCAS, licença MIT) e o NVIDIA Image Scaling (licença MIT) estão no motor do Gerador de Quadros e funcionam em placa de qualquer marca. É a versão 1: não usa dados do jogo como o FSR 2 e posteriores.
 
 </details>
 

@@ -17,7 +17,8 @@ a = Analysis(
     datas=[("LICENCAS_TERCEIROS.txt", "."), ("assets/velocimetro.png", "assets"), ("pawnio", "pawnio")] + IA,
     binaries=[("PresentMon.exe", "."), ("rl_framegen.dll", ".")],
     hiddenimports=["monitor", "agent", "gerador_quadros", "otimizador_so", "langgraph.graph",
-                   "ia", "ia_local", "ia_nuvem", "atalho", "amd_energia", "segundo_plano", "paineis", "limitador_fps"],
+                   "ia", "ia_local", "ia_nuvem", "atalho", "amd_energia", "segundo_plano", "paineis", "limitador_fps",
+                   "automacao_jogos", "perfis_jogo", "assistente", "filtros_ui"],
     excludes=["pytest", "IPython", "matplotlib", "numpy", "PIL", "pandas"],
 )
 pyz = PYZ(a.pure)

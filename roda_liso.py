@@ -17,9 +17,6 @@ from tkinter import filedialog, messagebox, ttk
 import presets_motor
 import tema
 from caminhos import migrar_dados_antigos
-from nitidez import (INSTALACAO_AUTOMATICA, JOGOS as JOGOS_NITIDEZ, URL_SITE_RESHADE, aplicar_nitidez,
-                     instalar_reshade, localizar_pasta_exe, remover_nitidez, reshade_precisa_instalar,
-                     salvar_pasta_manual)
 from presets_jogos import JOGOS as JOGOS_PRESETS, NIVEIS
 
 # Saída redirecionada usa cp1252 no Windows: um emoji em um print() não pode derrubar o programa.
@@ -791,6 +788,8 @@ def aplicar_preset_empurrao():
     if not presets_motor.localizar(jogo) and not localizar_arquivo_empurrao():
         return
     sucesso, mensagem = presets_motor.aplicar(jogo, nivel, _limite_escolhido(jogo))
+    if sucesso and bloco_filtro_empurrao.valores()["junto"] and bloco_filtro_empurrao.armar_agora(jogo):
+        mensagem += " O filtro de imagem liga quando o jogo abrir."
     atualizar_preview_empurrao()
     lbl_resultado_empurrao.config(text=mensagem, fg=_cor(sucesso))
 
@@ -830,8 +829,7 @@ def ativar_agente_ia():
     os.environ["RODALISO_MONITOR_ATIVO"] = "True"
     os.environ["RODALISO_JOGO_ALVO"] = jogo_selecionado
     os.environ["RODALISO_FPS_ALVO"] = str(fps_alvo)
-    os.environ["USAR_FSR_1"] = str(var_fsr.get())
-    os.environ["FSR_SHARPNESS"] = combo_nitidez_fsr.get()
+    os.environ.update(bloco_filtro_agente.ambiente())
 
     _mostrar_status_ia(f"Ativo. Aguardando {jogo_selecionado} abrir (meta de {fps_alvo:.0f} FPS).", "#28a745")
     if thread_monitor is None or not thread_monitor.is_alive():
@@ -847,63 +845,6 @@ def pausar_agente_ia():
 
 def _mostrar_status_ia(texto: str, cor: str):
     lbl_status_ia.config(text=texto, fg=cor)
-
-def aplicar_nitidez_ia():
-    jogo_selecionado = combo_jogos_ia.get()
-    if not jogo_selecionado:
-        _mostrar_status_ia("Selecione um jogo para aplicar a nitidez.", "#ff9800")
-        return
-    if jogo_selecionado not in JOGOS_NITIDEZ:
-        _mostrar_status_ia(f"O filtro do ReShade não está disponível para {jogo_selecionado}. Use a nitidez da aba "
-                           "Gerador de Quadros.", "#ff9800")
-        return
-    if localizar_pasta_exe(jogo_selecionado) is None:
-        pasta = filedialog.askdirectory(title=f"Selecione a pasta onde fica o executável de {jogo_selecionado}")
-        if not pasta:
-            return
-        salvar_pasta_manual(jogo_selecionado, pasta)
-    nivel = combo_nitidez_fsr.get()
-
-    if reshade_precisa_instalar(jogo_selecionado) and not INSTALACAO_AUTOMATICA:
-        if messagebox.askyesno(
-                "ReShade necessário",
-                "Este filtro usa o ReShade, um programa gratuito de outro autor, que não está na pasta do jogo.\n\n"
-                "A aba Gerador de Quadros tem nitidez própria e não precisa dele.\n\n"
-                "Abrir o site oficial do ReShade?"):
-            webbrowser.open(URL_SITE_RESHADE)
-        return
-    if reshade_precisa_instalar(jogo_selecionado):
-        if not messagebox.askyesno(
-                "Instalar ReShade",
-                "O ReShade (que roda o filtro de nitidez) ainda não está na pasta do jogo.\n\n"
-                "O Roda Liso pode baixar e instalar sozinho agora (ReShade oficial + efeito CAS).\n"
-                "Só são ADICIONADOS arquivos na pasta do jogo; nada do jogo é apagado.\n\n"
-                "Instalar e aplicar a nitidez?"):
-            return
-        _mostrar_status_ia("⏳ Preparando a instalação do ReShade...", "#38b6ff")
-
-        def _tarefa():
-            def _progresso(texto):
-                root.after(0, _mostrar_status_ia, "⏳ " + texto, "#38b6ff")
-            ok, msg = instalar_reshade(jogo_selecionado, progresso=_progresso)
-            if ok:
-                ok, msg2 = aplicar_nitidez(jogo_selecionado, nivel)
-                msg = msg + " " + msg2
-            root.after(0, _mostrar_status_ia, ("✨ " if ok else "🔴 ") + msg, "#28a745" if ok else "#dc3545")
-
-        threading.Thread(target=_tarefa, daemon=True).start()
-        return
-
-    sucesso, mensagem = aplicar_nitidez(jogo_selecionado, nivel)
-    _mostrar_status_ia(("✨ " if sucesso else "🔴 ") + mensagem, "#28a745" if sucesso else "#dc3545")
-
-def remover_nitidez_ia():
-    jogo_selecionado = combo_jogos_ia.get()
-    if not jogo_selecionado:
-        _mostrar_status_ia("Selecione um jogo para remover a nitidez.", "#ff9800")
-        return
-    sucesso, mensagem = remover_nitidez(jogo_selecionado)
-    _mostrar_status_ia(("🔄 " if sucesso else "ℹ️ ") + mensagem, "#28a745" if sucesso else "#ff9800")
 
 def reverter_agente_ia():
     jogo = combo_jogos_ia.get()
@@ -953,8 +894,20 @@ def autoteste():
     def otimizador():
         import otimizador_so  # noqa: F401
 
+    def automacao():
+        import automacao_jogos
+        import filtros_ui  # noqa: F401
+        import perfis_jogo  # noqa: F401
+        assert automacao_jogos.em_execucao(set()) == {}
+        assert perfis_jogo.exe_valido("C:\\Jogos\\iw5mp.exe") == "iw5mp.exe"
+
+    def assistente():
+        import assistente as _a
+        assert _a.modo() in ("", "nuvem", "local")
+        assert "[Gerador de Quadros]" in _a.trechos("como ligo o gerador de quadros", 2600)
+
     linhas = []
-    for teste in (agente, ia, amd, gerador, arquivos, otimizador):
+    for teste in (agente, ia, amd, gerador, arquivos, otimizador, automacao, assistente):
         try:
             teste()
             linhas.append(f"ok    {teste.__name__}")
@@ -1052,7 +1005,7 @@ if __name__ == '__main__':
 
     _cabecalho_aba(
         frame_aba2, "Tutoriais",
-        "Guias rápidos para configurar jogos, drivers e recursos do Roda Liso."
+        "Guias rápidos para configurar jogos, drivers e recursos do Roda Liso, e um assistente de IA para tirar dúvidas."
     )
     corpo2 = tk.Frame(frame_aba2, bg="#000000")
     corpo2.pack(fill="both", expand=True)
@@ -1093,6 +1046,10 @@ if __name__ == '__main__':
     _quebrar(lbl_tut_desc).pack(fill="both", expand=True, pady=(0, _px(18)))
     btn_abrir_tut = _botao_acao(col_dir2, "ASSISTIR TUTORIAL", state="disabled")
     btn_abrir_tut.pack(fill="x")
+
+    from paineis import PainelAssistente
+    PainelAssistente(frame_aba2, painel_cls=PainelArredondado, combo_cls=ComboModerno, botao=_botao_acao,
+                     titulo_card=_titulo_card, px=_px, quebrar=_quebrar).pack(fill="x", pady=(_px(14), 0))
 
     # ==========================================
     # --- ABA 3: CORREÇÃO ---
@@ -1242,6 +1199,12 @@ if __name__ == '__main__':
     )
     _quebrar(lbl_resultado_empurrao).pack(fill="x", anchor="w", pady=(_px(12), 0))
 
+    from filtros_ui import BlocoFiltroDoJogo
+    bloco_filtro_empurrao = BlocoFiltroDoJogo(
+        bloco5, "empurrao", ComboModerno, _botao_acao, _px, _quebrar, lambda: combo_jogo_empurrao.get(),
+        "Ligar o filtro junto com o preset")
+    bloco_filtro_empurrao.pack(fill="x", pady=(_px(16), 0))
+
     painel_dir5 = PainelArredondado(corpo5, raio=14, padding=20)
     _duas_colunas(corpo5, painel_esq5, painel_dir5)
     col_dir5 = painel_dir5.conteudo
@@ -1315,7 +1278,7 @@ if __name__ == '__main__':
     col_esq6 = painel_esq6.conteudo
     bloco6 = tk.Frame(col_esq6, bg="#121212")
     bloco6.pack(fill="both", expand=True)
-    _titulo_card(bloco6, "Configuração do agente", "Escolha o jogo, a meta e o nível de nitidez.")
+    _titulo_card(bloco6, "Configuração do agente", "Escolha o jogo, a meta e, se quiser, o filtro de imagem.")
 
     campo_jogo6 = tk.Frame(bloco6, bg="#121212")
     campo_jogo6.pack(fill="x")
@@ -1330,34 +1293,11 @@ if __name__ == '__main__':
     combo_fps_ia.set("30")
     combo_fps_ia.pack(fill="x", pady=(0, _px(12)))
 
-    var_fsr = tk.BooleanVar(value=False)
-    chk_fsr = tk.Checkbutton(
-        bloco6, 
-        text="Aplicar nitidez (ReShade) junto com o preset sugerido",
-        variable=var_fsr, 
-        font=D_LABEL,
-        bg="#121212",
-        fg="#38b6ff", 
-        selectcolor="#1a1a1a", 
-        activebackground="#121212",
-        activeforeground="#ffffff", justify="left", anchor="w", bd=0
-    )
-    _quebrar(chk_fsr, margem=_px(34)).pack(fill="x", pady=(0, _px(8)))
-
-    tk.Label(bloco6, text="Nível do filtro de nitidez", font=D_LABEL, fg="#ffffff", bg="#121212").pack(anchor="w", pady=(0, _px(6)))
-    combo_nitidez_fsr = ComboModerno(
-        bloco6, ["Baixa (Suave)", "Média (Padrão)", "Alta (Nítida)", "Máxima (Agressiva)"],
-        fonte=D_CORPO, altura=42
-    )
-    combo_nitidez_fsr.set("Média (Padrão)")
-    combo_nitidez_fsr.pack(fill="x", pady=(0, _px(8)))
-
-    frame_botoes_nitidez = tk.Frame(bloco6, bg="#121212")
-    frame_botoes_nitidez.pack(fill="x", pady=(0, _px(14)))
-    frame_botoes_nitidez.grid_columnconfigure(0, weight=1, uniform="nitidez")
-    frame_botoes_nitidez.grid_columnconfigure(1, weight=1, uniform="nitidez")
-    _botao_acao(frame_botoes_nitidez, "APLICAR NITIDEZ", aplicar_nitidez_ia).grid(row=0, column=0, sticky="ew", padx=(0, 5))
-    _botao_acao(frame_botoes_nitidez, "REMOVER NITIDEZ", remover_nitidez_ia, cor="#4b5563").grid(row=0, column=1, sticky="ew", padx=(5, 0))
+    from filtros_ui import BlocoFiltroDoJogo
+    bloco_filtro_agente = BlocoFiltroDoJogo(
+        bloco6, "agente", ComboModerno, _botao_acao, _px, _quebrar, lambda: combo_jogos_ia.get(),
+        "Ligar o filtro junto com o preset sugerido pelo agente")
+    bloco_filtro_agente.pack(fill="x", pady=(0, _px(14)))
 
     # O status fica FORA do bloco: textos longos dele não podem alargar as colunas acima
     lbl_status_ia = tk.Label(

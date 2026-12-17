@@ -21,6 +21,7 @@ URL = "https://api.groq.com/openai/v1/chat/completions"
 URL_CHAVES = "https://console.groq.com/keys"
 MODELO = "openai/gpt-oss-20b"
 TEMPO_MAXIMO_S = 12
+TEMPO_CONVERSA_S = 40
 _ARQUIVO = "rodaliso_chave_ia.bin"
 
 
@@ -80,12 +81,26 @@ def chave() -> str:
 
 # ----------------------------------------------------------------------------- pedido
 def _pedir(texto: str, k: str) -> str:
-    corpo = {"model": MODELO, "temperature": 0.2, "max_completion_tokens": 400, "reasoning_effort": "low",
-             "messages": [{"role": "system", "content": INSTRUCAO}, {"role": "user", "content": PEDIDO + texto}]}
+    return _enviar([{"role": "system", "content": INSTRUCAO}, {"role": "user", "content": PEDIDO + texto}], k, 400,
+                   TEMPO_MAXIMO_S)
+
+
+def conversar(instrucao: str, mensagens: list) -> str:
+    """Resposta da IA a uma conversa do assistente (aba Tutoriais). `mensagens`: [{"role": "user"|"assistant", ...}].
+    Levanta ErroNuvem, com texto pronto para o usuário, se não houver chave, internet ou resposta."""
+    k = chave()
+    if not k:
+        raise ErroNuvem("Não há chave da Groq guardada. Use o botão CHAVE DA GROQ.")
+    return _enviar([{"role": "system", "content": instrucao}] + list(mensagens), k, 800, TEMPO_CONVERSA_S)
+
+
+def _enviar(mensagens: list, k: str, limite: int, tempo: int) -> str:
+    corpo = {"model": MODELO, "temperature": 0.2, "max_completion_tokens": limite, "reasoning_effort": "low",
+             "messages": mensagens}
     pedido = urllib.request.Request(URL, json.dumps(corpo).encode(), {
         "Authorization": f"Bearer {k}", "Content-Type": "application/json", "User-Agent": "python-client/1.0"})
     try:
-        with urllib.request.urlopen(pedido, timeout=TEMPO_MAXIMO_S) as r:
+        with urllib.request.urlopen(pedido, timeout=tempo) as r:
             return str(json.loads(r.read(200_000))["choices"][0]["message"]["content"] or "")
     except urllib.error.HTTPError as e:
         motivo = {401: "A chave foi recusada pela Groq. Gere outra no site.",
